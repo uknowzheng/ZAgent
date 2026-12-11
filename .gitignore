@@ -1,0 +1,23 @@
+node_modules/
+.pnpm-store/
+.next/
+out/
+dist/
+build/
+.wrangler/
+.turbo/
+.vercel/
+
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+
+.DS_Store
+*.log
+coverage/
+
+# Playwright
+test-results/
+playwright-report/

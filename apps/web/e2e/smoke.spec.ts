@@ -1,0 +1,137 @@
+import { expect, test } from "@playwright/test";
+
+test.describe("auth pages smoke", () => {
+  test("login page renders the sign-in form", async ({ page }) => {
+    await page.goto("/login");
+    await expect(page.getByRole("heading", { name: "ZAgent" })).toBeVisible();
+    await expect(page.getByPlaceholder("you@example.com")).toBeVisible();
+    await expect(page.getByPlaceholder("••••••••")).toBeVisible();
+    await expect(page.getByRole("button", { name: "登录" })).toBeEnabled();
+    await expect(page.getByRole("link", { name: "注册" })).toBeVisible();
+  });
+
+  test("register page renders the sign-up form", async ({ page }) => {
+    await page.goto("/register");
+    await expect(page.getByRole("heading", { name: "创建账号" })).toBeVisible();
+    await expect(page.getByPlaceholder("you@example.com")).toBeVisible();
+    await expect(page.getByPlaceholder("至少 6 位")).toBeVisible();
+    await expect(page.getByRole("button", { name: "注册" })).toBeEnabled();
+  });
+
+  test("root redirects into the app shell", async ({ page }) => {
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/chat($|\?)/);
+  });
+});
+
+test.describe("settings dialog smoke", () => {
+  test("opens as a modal with a section menu and switches pages", async ({ page }) => {
+    await page.goto("/chat");
+    await page.getByRole("button", { name: /设置/ }).click();
+
+    const dialog = page.getByRole("dialog", { name: "Agent 设置" });
+    await expect(dialog).toBeVisible();
+    // 左侧菜单栏目
+    await expect(dialog.getByRole("button", { name: /账号/ })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /工作区/ })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /第三方授权/ })).toBeVisible();
+    // 点击「Agent 设置」默认进入 Agent 列表页
+    await expect(dialog.getByText("Agent 列表")).toBeVisible();
+
+    // 切到 Skills 页
+    await dialog.getByRole("button", { name: /Skills/ }).click();
+    await expect(dialog.getByRole("heading", { name: "Skills" }).first()).toBeVisible();
+    await expect(dialog.getByPlaceholder("skill-name")).toBeVisible();
+
+    // 切到 MCP 页
+    await dialog.getByRole("button", { name: /MCP Server/ }).click();
+    await expect(dialog.getByPlaceholder("https://example.com/mcp")).toBeVisible();
+
+    // Esc 关闭弹窗，回到聊天页
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(/\/chat($|\?)/);
+  });
+
+  test("legacy /settings redirects to /chat and opens the dialog", async ({ page }) => {
+    await page.goto("/settings");
+    await expect(page).toHaveURL(/\/chat\?settings=agents$/);
+    await expect(page.getByRole("dialog", { name: "Agent 设置" })).toBeVisible();
+  });
+});
+
+test.describe("workspace tree smoke", () => {
+  test("default root in tree, create via name dialogs, no workspace header bar", async ({ page }) => {
+    await page.goto("/chat");
+
+    // 工作区头栏已移除，不再展示
+    await expect(page.getByText("工作区", { exact: true })).toHaveCount(0);
+    // 没有上传入口
+    await expect(page.getByRole("button", { name: "上传", exact: true })).toHaveCount(0);
+
+    // 默认根目录常驻在文件树上，悬停出现新建入口
+    const rootRow = page.getByText("📁 根目录", { exact: true });
+    await expect(rootRow).toBeVisible();
+    await rootRow.hover();
+
+    // 新建会话：弹窗输入名字，取消关闭
+    await page.getByRole("button", { name: "+会话" }).click();
+    const sessionDialog = page.getByRole("dialog", { name: "新建会话" });
+    await expect(sessionDialog).toBeVisible();
+    await expect(sessionDialog.getByPlaceholder("新会话（留空使用默认名称）")).toBeVisible();
+    await sessionDialog.getByRole("button", { name: "取消" }).click();
+    await expect(sessionDialog).toBeHidden();
+
+    // 新建文件夹：弹窗输入名字，Esc 取消关闭
+    await rootRow.hover();
+    await page.getByRole("button", { name: "+夹" }).click();
+    const folderDialog = page.getByRole("dialog", { name: "新建文件夹" });
+    await expect(folderDialog).toBeVisible();
+    await folderDialog.getByPlaceholder("例如：项目资料").fill("我的文件夹");
+    await page.keyboard.press("Escape");
+    await expect(folderDialog).toBeHidden();
+  });
+});
+
+test.describe("settings forms smoke", () => {
+  test("imports a skill JSON file with live validation; mcp headers and agent model fields present", async ({ page }) => {
+    await page.goto("/chat?settings=skills");
+    const dialog = page.getByRole("dialog", { name: "Agent 设置" });
+    await expect(dialog).toBeVisible();
+
+    // Skill 导入 / 模板入口
+    await expect(dialog.getByRole("button", { name: "导入 JSON 文件" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "下载模板" })).toBeVisible();
+
+    // 上传一个合法 manifest：应填入编辑区、带入名称、通过实时校验
+    const manifest = {
+      name: "demo-import",
+      version: 1,
+      inputs: {},
+      steps: [{ id: "out", type: "output", from: "inputs" }],
+    };
+    await dialog.locator('input[type="file"]').setInputFiles({
+      name: "demo.skill.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(manifest), "utf-8"),
+    });
+    await expect(dialog.getByText(/已导入/)).toBeVisible();
+    await expect(dialog.getByPlaceholder(/skill-name/)).toHaveValue("demo-import");
+    await expect(dialog.getByText(/格式有效/)).toBeVisible();
+
+    // MCP 请求头输入框
+    await dialog.getByRole("button", { name: /MCP Server/ }).click();
+    await expect(dialog.getByPlaceholder(/请求头 JSON/)).toBeVisible();
+
+    // Agent 设置：默认即 Agent 列表，模型输入与工具开关都在
+    await dialog.getByRole("button", { name: /Agent 设置/ }).click();
+    await expect(dialog.getByText("Agent 列表")).toBeVisible();
+    await expect(dialog.getByPlaceholder(/模型（可选/)).toBeVisible();
+    await expect(dialog.getByText(/启用工具（12\/12）/)).toBeVisible();
+    await expect(dialog.getByRole("checkbox", { name: "读取文件" })).toBeChecked();
+    await expect(dialog.getByRole("checkbox", { name: "Skill 列表" })).toBeChecked();
+    // 已加载 Skill / MCP 勾选器（新建子 Agent 表单默认展示；无条目时显示空态文案）
+    await expect(dialog.getByText(/已加载 Skill（已选 \d+\/\d+ 个已启用）/)).toBeVisible();
+    await expect(dialog.getByText(/已加载 MCP（已选 \d+\/\d+ 个已启用）/)).toBeVisible();
+  });
+});

@@ -1,0 +1,24 @@
+name = "zagent-agent"
+main = "src/index.ts"
+compatibility_date = "2025-06-01"
+compatibility_flags = ["nodejs_compat"]
+
+[observability]
+enabled = true
+
+[[durable_objects.bindings]]
+name = "WORKSPACE"
+class_name = "WorkspaceAgent"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["WorkspaceAgent"]
+
+[[r2_buckets]]
+binding = "R2"
+bucket_name = "zagent-files"
+
+[vars]
+A2UI_CATALOG_URL = "https://zagent.dev/catalogs/basic/v1/catalog.json"
+# 默认免费路由（余额为 0 也可用）；充值 OpenRouter 后可改 "openai/gpt-4.1-mini" 用付费模型
+AGENT_MODEL = "meta/muse-ember-1.1:free"
