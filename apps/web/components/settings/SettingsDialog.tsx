@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Workspace } from "@zagent/shared/types";
 import { api } from "@/lib/client-api";
 import {
@@ -54,8 +54,12 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
   const [disconnecting, setDisconnecting] = useState<"github" | "feishu" | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] = useState<"github" | "feishu" | null>(null);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const lastRefreshAtRef = useRef(0);
+
+  const refresh = useCallback(async (options?: { silent?: boolean }) => {
+    const silent = options?.silent ?? false;
+    if (!silent) setLoading(true);
+    lastRefreshAtRef.current = Date.now();
     try {
       const [profile, ws, oauth] = await Promise.all([
         api.me(),
@@ -66,9 +70,10 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
       setWorkspace(ws);
       setConnections(oauth.items);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "加载失败");
+      // 静默刷新（OAuth 新窗口回来时）失败不覆盖已有的授权结果提示。
+      if (!silent) setNotice(error instanceof Error ? error.message : "加载失败");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -100,6 +105,45 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
       window.history.replaceState(null, "", query ? `${window.location.pathname}?${query}` : window.location.pathname);
     }
   }, [open, initialSection, refresh]);
+
+  // OAuth 在新窗口授权：结果页 postMessage 通知本页 → 刷新连接状态并提示（原页面不跳转、不丢上下文）。
+  useEffect(() => {
+    if (!open) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      const data = event.data as
+        | { type?: string; result?: string; message?: string }
+        | null;
+      if (!data || data.type !== "zagent:oauth-result") return;
+      if (data.result === "ok") {
+        setNotice("授权成功，Agent 现在可以通过 Connector 工具使用该账号。");
+      } else if (data.result === "error") {
+        setNotice(`授权失败：${data.message || "未知错误"}`);
+      } else if (data.result === "state_mismatch") {
+        setNotice("授权校验失败，请重试");
+      }
+      setSection("oauth");
+      void refresh({ silent: true });
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [open, refresh]);
+
+  // 兜底：从授权新窗口切回本页（或它被关掉）时静默刷新一次连接状态（3 秒内不重复刷，避免闪烁）。
+  useEffect(() => {
+    if (!open) return;
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastRefreshAtRef.current < 3000) return;
+      void refresh({ silent: true });
+    };
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [open, refresh]);
 
   async function disconnect(provider: "github" | "feishu") {
     if (disconnecting) return;

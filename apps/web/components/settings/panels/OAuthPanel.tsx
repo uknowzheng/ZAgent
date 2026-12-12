@@ -1,11 +1,29 @@
 "use client";
 
+import type { MouseEvent as ReactMouseEvent } from "react";
 import { api } from "@/lib/client-api";
 import { OAUTH_PROVIDERS, type OAuthConnection } from "@/lib/settings";
 import { Spinner } from "@/components/ui/Loading";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+
+/**
+ * 点击「连接」→ 在新窗口打开官方授权页（原页面不动）。
+ * 显式 window.open 能保住 opener，授权结果页才能 postMessage 通知本页并关掉自己；
+ * 被浏览器拦截返回 null 时放行链接默认的 target="_blank" 新标签页行为兜底。
+ */
+function openOAuthWindow(event: ReactMouseEvent<HTMLAnchorElement>, providerId: "github" | "feishu") {
+  const popup = window.open(
+    event.currentTarget.href,
+    `zagent-oauth-${providerId}`,
+    "popup=yes,width=640,height=780",
+  );
+  if (popup) {
+    event.preventDefault();
+    popup.focus();
+  }
+}
 
 interface OAuthPanelProps {
   connections: OAuthConnection[];
@@ -20,7 +38,7 @@ export function OAuthPanel({ connections, onDisconnect, disconnecting }: OAuthPa
       <CardHeader>
         <CardTitle>第三方授权</CardTitle>
         <CardDescription>
-          Token 加密存储；连接后 Agent 可用 Connector 工具读取 GitHub 仓库 / Issue、飞书云盘与文档，过期会自动刷新。
+          Token 加密存储；点「连接」会在新窗口打开 GitHub / 飞书官方授权页，授权后 Agent 即可用 Connector 工具读取仓库、Issue、云盘与文档（过期自动刷新）。
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -58,7 +76,15 @@ export function OAuthPanel({ connections, onDisconnect, disconnecting }: OAuthPa
                   <div className="flex shrink-0 items-center gap-2">
                     {!isActive && (
                       <Button asChild size="sm">
-                        <a href={api.oauth.startUrl(provider.id)}>重新连接</a>
+                        {/* 新窗口打开官方授权页；rel="opener" 让授权结果页能通知本页刷新状态并自关。 */}
+                        <a
+                          href={api.oauth.startUrl(provider.id)}
+                          target="_blank"
+                          rel="opener"
+                          onClick={(event) => openOAuthWindow(event, provider.id)}
+                        >
+                          重新连接
+                        </a>
                       </Button>
                     )}
                     <Button
@@ -73,7 +99,15 @@ export function OAuthPanel({ connections, onDisconnect, disconnecting }: OAuthPa
                   </div>
                 ) : (
                   <Button asChild size="sm">
-                    <a href={api.oauth.startUrl(provider.id)}>连接</a>
+                    {/* 新窗口打开官方授权页；rel="opener" 让授权结果页能通知本页刷新状态并自关。 */}
+                    <a
+                      href={api.oauth.startUrl(provider.id)}
+                      target="_blank"
+                      rel="opener"
+                      onClick={(event) => openOAuthWindow(event, provider.id)}
+                    >
+                      连接
+                    </a>
                   </Button>
                 )}
               </li>

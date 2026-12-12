@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
-import { NextResponse } from "next/server";
 import { adminClient, requireUser } from "@/lib/auth";
 import { exchangeCode, isOAuthProvider } from "@/lib/oauth";
+import { oauthResultResponse } from "@/lib/oauth-result-page";
 import { encryptSecret } from "@/lib/crypto";
 
 export const runtime = "nodejs";
@@ -13,10 +13,9 @@ export const GET = async (
   const { provider } = await params;
   const url = new URL(request.url);
   const origin = url.origin;
-  const redirectBase = `${origin}/chat`;
 
   if (!isOAuthProvider(provider)) {
-    return NextResponse.redirect(`${redirectBase}?settings=oauth&oauth=unknown_provider`);
+    return oauthResultResponse({ origin, provider, result: "unknown_provider", message: "不支持的授权平台" });
   }
 
   const code = url.searchParams.get("code");
@@ -26,7 +25,7 @@ export const GET = async (
   store.delete("zagent_oauth_state");
 
   if (!code || !state || expected !== `${provider}:${state}`) {
-    return NextResponse.redirect(`${redirectBase}?settings=oauth&oauth=state_mismatch`);
+    return oauthResultResponse({ origin, provider, result: "state_mismatch" });
   }
 
   try {
@@ -55,11 +54,9 @@ export const GET = async (
       { onConflict: "user_id,provider" },
     );
     if (error) throw error;
-    return NextResponse.redirect(`${redirectBase}?settings=oauth&oauth=ok&provider=${provider}`);
+    return oauthResultResponse({ origin, provider, result: "ok" });
   } catch (error) {
     const message = error instanceof Error ? error.message : "oauth_failed";
-    return NextResponse.redirect(
-      `${redirectBase}?settings=oauth&oauth=error&provider=${provider}&message=${encodeURIComponent(message)}`,
-    );
+    return oauthResultResponse({ origin, provider, result: "error", message });
   }
 };

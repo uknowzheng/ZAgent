@@ -1,8 +1,8 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { ZAgentError } from "@zagent/shared/errors";
 import { requireUser } from "@/lib/auth";
 import { authorizeUrl, isOAuthProvider, missingOAuthAppConfig } from "@/lib/oauth";
+import { oauthResultResponse } from "@/lib/oauth-result-page";
 
 export const runtime = "nodejs";
 
@@ -18,22 +18,24 @@ export const GET = async (
     );
   }
 
+  const origin = new URL(request.url).origin;
+
   try {
     await requireUser();
-  } catch (error) {
-    return NextResponse.json(
-      { error: { code: "unauthorized", message: error instanceof Error ? error.message : "unauthorized" } },
-      { status: 401 },
-    );
+  } catch {
+    // 在新窗口里打开的授权页：登录过期用结果页提示回主窗口重登，而不是一页 JSON。
+    return oauthResultResponse({
+      origin,
+      provider,
+      result: "error",
+      message: "登录已过期，请回到 ZAgent 主窗口重新登录后再连接",
+    });
   }
 
-  const origin = new URL(request.url).origin;
   const missing = missingOAuthAppConfig(provider);
   if (missing.length > 0) {
     const message = `服务端未配置 ${missing.join("、")}，请先在 apps/web/.env.local 与 apps/agent/.dev.vars 补齐 OAuth 应用凭据后重启。`;
-    return NextResponse.redirect(
-      `${origin}/chat?settings=oauth&oauth=error&provider=${provider}&message=${encodeURIComponent(message)}`,
-    );
+    return oauthResultResponse({ origin, provider, result: "error", message });
   }
 
   const state = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
