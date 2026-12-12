@@ -133,6 +133,8 @@ test.describe("settings forms smoke", () => {
     const modelCombobox = dialog.getByRole("combobox", { name: "模型" });
     await expect(modelCombobox).toBeVisible();
     await expect(modelCombobox).toContainText("平台默认");
+    // 模型字段明确提示：下拉选中不落库，需点保存按钮才生效
+    await expect(dialog.getByText(/选中只是改表单/)).toBeVisible();
     await modelCombobox.click();
     // Popover 面板经 Portal 渲染到 Dialog 之外，用 page 级定位。
     await expect(page.getByPlaceholder(/搜索或输入模型 ID/)).toBeVisible();

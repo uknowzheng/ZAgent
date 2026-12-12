@@ -44,6 +44,12 @@ function refSummary(count: number, singular: string): string {
   return count === 0 ? `全部${singular}` : `${count} 个${singular}`;
 }
 
+function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const set = new Set(a);
+  return b.every((value) => set.has(value));
+}
+
 /** 工具开关：按分组勾选；至少保留一个（全部勾选等价于空配置 = 不限制）。 */
 function ToolPicker({
   selected,
@@ -402,6 +408,16 @@ export function AgentsPanel() {
     canSaveSelection(editSkillIds, skills.length) &&
     canSaveSelection(editMcpIds, mcpServers.length);
 
+  // 编辑表单是否改动未保存（与已存配置比较）；驱动「有未保存的改动」提示。
+  const isEditDirty =
+    selectedAgent !== null &&
+    (editName !== selectedAgent.name ||
+      editModel !== (selectedAgent.model ?? "") ||
+      editPrompt !== (selectedAgent.systemPrompt ?? "") ||
+      !sameStringSet(editTools, resolveAgentToolNames(selectedAgent.toolNames)) ||
+      !sameStringSet(editSkillIds, resolveSelectedIds(selectedAgent.skillIds, skills)) ||
+      !sameStringSet(editMcpIds, resolveSelectedIds(selectedAgent.mcpIds, mcpServers)));
+
   async function createAgent() {
     if (!newName.trim() || newTools.length === 0 || !canSaveNewRefs || submitting) return;
     setSubmitting(true);
@@ -567,7 +583,11 @@ export function AgentsPanel() {
                     maxLength={64}
                   />
                 </Field>
-                <Field label="模型" htmlFor="agent-new-model">
+                <Field
+                  label="模型"
+                  htmlFor="agent-new-model"
+                  hint="在下拉中选中只是改表单，点下方「新增子 Agent」保存后才会生效"
+                >
                   <ModelInput
                     id="agent-new-model"
                     value={newModel}
@@ -647,7 +667,11 @@ export function AgentsPanel() {
                     maxLength={64}
                   />
                 </Field>
-                <Field label="模型" htmlFor="agent-edit-model">
+                <Field
+                  label="模型"
+                  htmlFor="agent-edit-model"
+                  hint="在下拉中选中只是改表单，需点下方「保存设置」落库，下一条对话才生效"
+                >
                   <ModelInput
                     id="agent-edit-model"
                     value={editModel}
@@ -695,6 +719,11 @@ export function AgentsPanel() {
                   <Button variant="outline" size="sm" onClick={() => refillEditForm(selectedAgent)}>
                     重置改动
                   </Button>
+                  {isEditDirty && (
+                    <span className="text-[11px] font-medium text-amber-600">
+                      ● 有未保存的改动
+                    </span>
+                  )}
                   <span className="text-[11px] text-slate-400">
                     {toolSummary(selectedAgent)} · {refSummary(selectedAgent.skillIds.length, "Skill")} ·{" "}
                     {refSummary(selectedAgent.mcpIds.length, "MCP")}

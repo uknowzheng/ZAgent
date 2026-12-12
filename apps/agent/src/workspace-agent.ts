@@ -16,6 +16,7 @@ import type {
 import type { Env } from "./env.js";
 import { createRuntimeContext, type AgentRuntimeContext } from "./context.js";
 import { buildModels, buildRegistry, resolveModel } from "./harness.js";
+import { describeAgentError } from "./agent-errors.js";
 import {
   buildLoadedCapabilitiesSection,
   loadAgentMcpServers,
@@ -143,6 +144,11 @@ export class WorkspaceAgent implements DurableObject {
         {
           models: buildModels(this.env),
           registry: this.registry,
+          // 关掉供应商层重试、框架层只留 1 次：免费额度 429 时别连环重试烧额度与时间。
+          settings: {
+            stream: { maxRetries: 0 },
+            retry: { maxRetries: 1 },
+          },
           // TODO(M3): 注入 R2ExecutionEnv（需完整实现 pi-durable ExecutionEnv 接口）。
           onWake: (wake: Wake) => void this.arm(wake),
         },
@@ -449,9 +455,11 @@ export class WorkspaceAgent implements DurableObject {
       await this.flushTrace(tracker, status, usage);
     } catch (error) {
       if (watch) await watch.stop().catch(() => undefined);
+      const detail = error instanceof Error ? error.message : "unknown";
+      console.error(`[zagent] run ${runId} failed:`, detail);
       this.emit(
         "error",
-        { code: "agent_error", message: error instanceof Error ? error.message : "unknown" },
+        { code: "agent_error", message: describeAgentError(detail) },
         runId,
       );
       this.emit("run.end", { status: "error" }, runId);
@@ -535,7 +543,12 @@ export class WorkspaceAgent implements DurableObject {
     if (!live.run && live.runFailure && !tracker.answered) {
       tracker.answered = true;
       const detail = live.runFailure.detail ?? live.runFailure.reason ?? "run failed";
-      this.emit("error", { code: "agent_error", message: detail }, tracker.runId);
+      console.error(`[zagent] run ${tracker.runId} failed:`, detail);
+      this.emit(
+        "error",
+        { code: "agent_error", message: describeAgentError(detail) },
+        tracker.runId,
+      );
     }
   }
 
