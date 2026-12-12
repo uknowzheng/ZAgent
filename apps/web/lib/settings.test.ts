@@ -12,9 +12,9 @@ describe("settings sections", () => {
       "account",
       "workspace",
       "oauth",
+      "model-auth",
       "skills",
       "mcp",
-      "model-auth",
       "agents",
       "dev",
     ]);
@@ -41,6 +41,11 @@ describe("settings sections", () => {
   it("names the agents section Agent 设置 (main + sub agent list)", () => {
     expect(settingsSection("agents").label).toBe("Agent 设置");
     expect(settingsSection("agents").description).toContain("主 Agent");
+  });
+
+  it("places model management under the general group", () => {
+    expect(settingsSection("model-auth").label).toBe("模型管理");
+    expect(settingsSection("model-auth").group).toBe("通用");
   });
 
   it("hides the dev panel from non-dev roles", () => {

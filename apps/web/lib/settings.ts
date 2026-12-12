@@ -27,9 +27,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "account", label: "账号", icon: "👤", group: "通用", description: "账号信息与角色" },
   { id: "workspace", label: "工作区", icon: "🗂️", group: "通用", description: "存储空间与配额" },
   { id: "oauth", label: "第三方授权", icon: "🔗", group: "通用", description: "GitHub / 飞书连接" },
+  { id: "model-auth", label: "模型管理", icon: "🔐", group: "通用", description: "管理 pi-ai Provider 的 API Key、网页登录凭据与模型目录" },
   { id: "skills", label: "Skills", icon: "🧩", group: "Agent 与扩展", description: "声明式工作流配置" },
   { id: "mcp", label: "MCP Server", icon: "🔌", group: "Agent 与扩展", description: "HTTP / SSE MCP 服务" },
-  { id: "model-auth", label: "模型管理", icon: "🔐", group: "Agent 与扩展", description: "管理 pi-ai Provider 的 API Key、网页登录凭据与模型目录" },
   { id: "agents", label: "Agent 设置", icon: "🤖", group: "Agent 与扩展", description: "Agent 列表：主 Agent 与子 Agent 的人设、模型与工具" },
   { id: "dev", label: "开发面板", icon: "🛠️", group: "开发", description: "Token 用量与工具 trace", devOnly: true },
 ];
