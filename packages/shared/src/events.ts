@@ -36,6 +36,14 @@ export const clientEventSchema = z.discriminatedUnion("type", [
       payload: z.unknown(),
     }),
   }),
+  z.object({
+    type: z.literal("steer"),
+    requestId: z.string().min(1),
+    sessionId: z.string().min(1),
+    text: z.string().default(""),
+    attachments: z.array(attachmentSchema).optional(),
+    mode: sessionModeSchema.default("execute"),
+  }),
   z.object({ type: z.literal("abort"), sessionId: z.string() }),
   z.object({ type: z.literal("resume"), lastSeq: z.number().int().nonnegative() }),
   z.object({ type: z.literal("ping"), t: z.number() }),
@@ -90,6 +98,13 @@ export type ServerEvent =
       ts: string;
       runId: string;
       data: { status: "done" | "error" | "aborted"; error?: string };
+    }
+  | {
+      type: "steer.accepted";
+      seq: number;
+      ts: string;
+      runId: string;
+      data: { sessionId: string };
     }
   | { type: "error"; seq: number; ts: string; runId?: string; data: { code: string; message: string } };
 

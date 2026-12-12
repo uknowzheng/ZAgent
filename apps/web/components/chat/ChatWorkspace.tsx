@@ -19,7 +19,7 @@ import { isSettingsSectionId, type SettingsSectionId } from "@/lib/settings";
 import { PanelLoading, Spinner } from "@/components/ui/Loading";
 
 type Item =
-  | { kind: "user"; id: string; text: string; attachments: string[] }
+  | { kind: "user"; id: string; text: string; attachments: string[]; steered?: boolean }
   | { kind: "assistant"; id: string; text: string }
   | {
       kind: "tool";
@@ -109,6 +109,9 @@ export function ChatWorkspace() {
   const [modeBusy, setModeBusy] = useState(false);
   /** 中断请求发送中。 */
   const [aborting, setAborting] = useState(false);
+  /** 流内等待气泡的计时起点（每轮等待开始时重置）与 1s 跳动时钟。 */
+  const [pendingSince, setPendingSince] = useState<number | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
   function addBusy(setter: typeof setBusySessionIds, id: string) {
     setter((prev) => new Set(prev).add(id));
@@ -239,9 +242,29 @@ export function ChatWorkspace() {
     }
   }, []);
 
+  // 流内等待气泡：运行中且最新一条是用户消息（模型还没吐字、也没有工具行）时才显示，
+  // 画面位置紧跟刚发出的消息，和主流聊天产品一致；计时起点每轮等待重置。
+  const lastItem = items[items.length - 1];
+  const showPending = running && (!lastItem || lastItem.kind === "user");
+  const pendingLabel =
+    lastItem?.kind === "user" && lastItem.steered ? "正在处理你的引导" : "正在等待模型回复";
+  const pendingElapsed =
+    pendingSince === null ? 0 : Math.max(0, Math.floor((nowTick - pendingSince) / 1000));
+
+  useEffect(() => {
+    if (!showPending) {
+      setPendingSince(null);
+      return;
+    }
+    setPendingSince(Date.now());
+    setNowTick(Date.now());
+    const timer = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [showPending, lastItem?.id]);
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [items]);
+  }, [items, showPending]);
 
   // ---------- 事件处理 ----------
   const handleServerEvent = useCallback((event: { type: string; runId?: string; data?: unknown }) => {
@@ -320,6 +343,9 @@ export function ChatWorkspace() {
           outputTokens: Number(data.outputTokens ?? 0),
           costUsd: Number(data.costUsd ?? 0),
         });
+        break;
+      case "steer.accepted":
+        // 引导已被当前运行接收：乐观气泡已渲染，无需额外状态变化。
         break;
       case "run.end":
         setRunning(false);
@@ -509,9 +535,60 @@ export function ChatWorkspace() {
   }
 
   // ---------- 发送 ----------
+  /** 运行中引导：不新开一轮，把消息作为 steer 注入当前运行（乐观气泡带「引导」标记）。 */
+  async function steerSend(text: string) {
+    const session = activeSession;
+    if (!session) return;
+    const sentAttachments = attachments;
+    setNotice(null);
+    setInput("");
+    setAttachments([]);
+    setItems((prev) => [
+      ...prev,
+      {
+        kind: "user",
+        id: crypto.randomUUID(),
+        text,
+        attachments: sentAttachments.map((attachment) => attachment.name),
+        steered: true,
+      },
+    ]);
+    try {
+      const socket = await ensureSocket();
+      socket.send(
+        JSON.stringify({
+          type: "steer",
+          requestId: crypto.randomUUID(),
+          sessionId: session.id,
+          text,
+          attachments: sentAttachments.map((attachment) => ({
+            fileId: attachment.fileId,
+            kind: attachment.kind,
+            name: attachment.name,
+            mime: attachment.mime,
+          })),
+          mode,
+        }),
+      );
+    } catch (error) {
+      setItems((prev) => [
+        ...prev,
+        {
+          kind: "error",
+          id: crypto.randomUUID(),
+          text: error instanceof Error ? `引导发送失败：${error.message}` : "引导发送失败",
+        },
+      ]);
+    }
+  }
+
   async function send() {
     const text = input.trim();
-    if ((!text && attachments.length === 0) || running || uploading) return;
+    if ((!text && attachments.length === 0) || uploading) return;
+    if (running) {
+      await steerSend(text);
+      return;
+    }
 
     setNotice(null);
     // 立刻进入「运行中」：按钮转圈并禁用，覆盖首次建会话 + 连接 Agent 的等待期，防重复点击。
@@ -768,18 +845,6 @@ export function ChatWorkspace() {
               {connected ? " · 已连接" : ""}
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            {running && (
-              <button
-                onClick={() => void abort()}
-                disabled={aborting}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-2 py-1 text-xs text-red-600 disabled:opacity-50"
-              >
-                {aborting && <Spinner />}
-                {aborting ? "停止中…" : "停止"}
-              </button>
-            )}
-          </div>
         </header>
 
         {notice && (
@@ -824,6 +889,13 @@ export function ChatWorkspace() {
                   return (
                     <div key={item.id} className="flex justify-end">
                       <div className="max-w-[80%] rounded-2xl rounded-br-sm bg-brand-100 px-4 py-2 text-sm text-ink-900">
+                        {item.steered && (
+                          <div className="mb-1">
+                            <span className="rounded bg-white/70 px-1.5 py-0.5 text-[10px] font-medium text-brand-700">
+                              引导
+                            </span>
+                          </div>
+                        )}
                         {item.text && <p className="whitespace-pre-wrap">{item.text}</p>}
                         {item.attachments.length > 0 && (
                           <div className="mt-1 flex flex-wrap gap-1">
@@ -899,6 +971,25 @@ export function ChatWorkspace() {
                   </div>
                 );
               })}
+              {showPending && (
+                <div className="flex justify-start" aria-live="polite">
+                  <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-sm border border-slate-100 bg-white px-4 py-2.5 text-sm text-slate-500 shadow-sm">
+                    <span className="flex items-center gap-1" aria-hidden="true">
+                      {[0, 1, 2].map((index) => (
+                        <span
+                          key={index}
+                          className="h-1.5 w-1.5 animate-bounce rounded-full bg-brand-500"
+                          style={{ animationDelay: `${index * 150}ms` }}
+                        />
+                      ))}
+                    </span>
+                    <span>
+                      {pendingLabel}
+                      {pendingElapsed >= 1 ? ` · 已等待 ${pendingElapsed}s` : ""}
+                    </span>
+                  </div>
+                </div>
+              )}
               <div ref={bottomRef} />
             </div>
           )}
@@ -956,16 +1047,34 @@ export function ChatWorkspace() {
                       void send();
                     }
                   }}
-                  placeholder="输入消息，Shift + Enter 换行"
+                  placeholder={
+                    running ? "输入消息引导当前运行，Shift + Enter 换行" : "输入消息，Shift + Enter 换行"
+                  }
                   className="max-h-40 min-h-9 flex-1 resize-none px-2 py-1 text-sm outline-none"
                 />
+                {running && (
+                  <button
+                    onClick={() => void abort()}
+                    disabled={aborting}
+                    title="停止当前运行"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 py-2 text-sm text-red-600 disabled:opacity-50"
+                  >
+                    {aborting ? (
+                      <Spinner className="h-3.5 w-3.5" />
+                    ) : (
+                      <span className="h-2.5 w-2.5 rounded-[2px] bg-current" aria-hidden="true" />
+                    )}
+                    {aborting ? "停止中" : "停止"}
+                  </button>
+                )}
                 <button
                   onClick={() => void send()}
-                  disabled={running || uploading || (!input.trim() && attachments.length === 0)}
+                  disabled={uploading || (!input.trim() && attachments.length === 0)}
+                  title={running ? "引导正在运行的 Agent" : "发送"}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-sm text-white disabled:opacity-50"
                 >
-                  {(running || uploading) && <Spinner />}
-                  {running ? "运行中" : uploading ? "上传中" : "发送"}
+                  {uploading && <Spinner />}
+                  {uploading ? "上传中" : running ? "引导" : "发送"}
                 </button>
               </div>
 

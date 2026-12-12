@@ -33,6 +33,7 @@ interface Wake {
 }
 
 type SubmitEvent = Extract<ClientEvent, { type: "submit" }>;
+type SteerEvent = Extract<ClientEvent, { type: "steer" }>;
 
 const SESSION_KEY = (id: string) => `zagent:session:${id}`;
 const TRACE_INDEX_KEY = "zagent:trace:index";
@@ -266,6 +267,9 @@ export class WorkspaceAgent implements DurableObject {
       case "submit":
         this.runtime.mode = event.mode;
         await this.submit(event);
+        break;
+      case "steer":
+        await this.steer(event);
         break;
       case "abort":
         await this.abort(event.sessionId);
@@ -609,6 +613,72 @@ export class WorkspaceAgent implements DurableObject {
       return { inputTokens: input, outputTokens: output, costUsd: cost };
     } catch {
       return { inputTokens: 0, outputTokens: 0, costUsd: 0 };
+    }
+  }
+
+  /**
+   * 运行中引导：把用户的新消息作为 steer 注入正在跑的 run（下一个模型边界生效），
+   * 不新开 run、不动配置与 watch；原 run 结束时前端收到 run.end 后恢复可发状态。
+   * 没有活跃 run 时回落为普通 submit（前端乐观气泡与普通消息一致）。
+   */
+  private async steer(event: SteerEvent): Promise<void> {
+    const activeTracker = [...this.trackers.values()].find(
+      (tracker) => tracker.sessionId === event.sessionId,
+    );
+    const fallbackSubmit = () =>
+      this.submit({
+        type: "submit",
+        requestId: event.requestId,
+        sessionId: event.sessionId,
+        text: event.text,
+        attachments: event.attachments,
+        mode: event.mode,
+      });
+    if (!activeTracker) {
+      await fallbackSubmit();
+      return;
+    }
+
+    const attachments: TranscriptAttachment[] | undefined = event.attachments?.length
+      ? event.attachments.map((attachment) => ({
+          fileId: attachment.fileId,
+          kind: attachment.kind,
+          ...(attachment.name ? { name: attachment.name } : {}),
+        }))
+      : undefined;
+
+    try {
+      const conversation = await this.getOrCreateConversation(event.sessionId);
+      const submission = await conversation.submit(
+        {
+          type: "input",
+          content: event.text,
+          requestId: event.requestId,
+          whenBusy: "steer",
+          ...(attachments
+            ? { entry: { kind: "zagent.user", data: { attachments } as never } }
+            : {}),
+        },
+        BACKGROUND_CONTEXT,
+      );
+      this.emit("steer.accepted", { sessionId: event.sessionId }, activeTracker.runId);
+      // steer 的结算归原 run 收尾处理，这里只接住错误避免未处理拒绝；被拒则在 catch 回落新提交。
+      void submission.wait(BACKGROUND_CONTEXT).catch(() => undefined);
+    } catch (error) {
+      const stillActive = [...this.trackers.values()].some(
+        (tracker) => tracker.sessionId === event.sessionId,
+      );
+      if (!stillActive) {
+        // 原 run 刚结束、steer 被拒：作为新一轮普通提交，不丢用户消息。
+        await fallbackSubmit();
+      } else {
+        const detail = error instanceof Error ? error.message : "unknown";
+        this.emit(
+          "error",
+          { code: "steer_refused", message: `引导未被接收：${detail}` },
+          activeTracker.runId,
+        );
+      }
     }
   }
 
