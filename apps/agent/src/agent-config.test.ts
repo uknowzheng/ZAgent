@@ -95,7 +95,7 @@ describe("resolveConfigModel", () => {
     });
   });
 
-  it("parses canonical provider::model refs (模型登录目录)", () => {
+  it("parses canonical provider::model refs (模型管理目录)", () => {
     expect(resolveConfigModel(makeEnv(), "anthropic::claude-sonnet-4-5")).toEqual({
       provider: "anthropic",
       modelId: "claude-sonnet-4-5",

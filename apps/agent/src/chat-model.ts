@@ -87,7 +87,7 @@ export function withFreeOpenRouterModels<T extends ProviderLike>(
 
 /**
  * 在已注册的 provider 里找一个可用聊天模型。
- * 规范引用 "provider::modelId"（「模型登录」目录里选的模型）精确命中；
+ * 规范引用 "provider::modelId"（「模型管理」目录里选的模型）精确命中；
  * 指定 modelId 时：OpenRouter 用完整 id（如 "openai/gpt-4.1-mini"、
  * "openrouter/free"），裸名自动补 "openai/" 前缀，找不到再回退
  * 直连 OpenAI 的同名模型。未指定时优先 OpenRouter 默认免费模型。

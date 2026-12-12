@@ -151,9 +151,9 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
     try {
       await api.oauth.disconnect(provider);
       setConnections((prev) => prev.filter((item) => item.provider !== provider));
-      setNotice("已撤销授权");
+      setNotice("已删除该第三方凭据");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "撤销失败");
+      setNotice(error instanceof Error ? error.message : "删除失败");
     } finally {
       setDisconnecting(null);
       setConfirmDisconnect(null);
@@ -259,6 +259,7 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
                     connections={connections}
                     disconnecting={disconnecting}
                     onDisconnect={(p) => setConfirmDisconnect(p)}
+                    onTokenSaved={() => void refresh({ silent: true })}
                   />
                 )}
                 {effectiveSection === "skills" && <SkillsPanel />}
@@ -274,9 +275,9 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
 
       <ConfirmDialog
         open={confirmDisconnect !== null}
-        title={`撤销 ${confirmDisconnect === "feishu" ? "飞书" : "GitHub"} 授权？`}
-        description="撤销后 Agent 将无法使用该账号的 Connector 工具，需要时可随时重新连接。"
-        confirmText="撤销"
+        title={`删除 ${confirmDisconnect === "feishu" ? "飞书" : "GitHub"} 的凭据？`}
+        description="删除后 Agent 将无法使用该账号的 Connector 工具，需要时可重新粘贴 Token 或走 OAuth 连接。手动 Token 请同时在服务商后台撤销。"
+        confirmText="删除凭据"
         destructive
         submitting={confirmDisconnect !== null && disconnecting === confirmDisconnect}
         onCancel={() => setConfirmDisconnect(null)}

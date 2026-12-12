@@ -10,7 +10,7 @@ import type {
   TranscriptItem,
   Workspace,
 } from "@zagent/shared/types";
-import type { ModelCatalog, ModelLoginSessionSnapshot } from "@/lib/model-auth";
+import type { ModelCatalog } from "@/lib/model-auth";
 
 export class ApiError extends Error {
   readonly code: string;
@@ -59,12 +59,21 @@ export const api = {
       request<{
         items: Array<{
           provider: "github" | "feishu";
+          /** token = 手动粘贴的 Token；oauth = 官方授权（新窗口）换到的凭据。 */
+          source: "token" | "oauth";
+          keyHint: string | null;
           scopes: string[];
           expiresAt: string | null;
           status: string;
           updatedAt: string;
         }>;
       }>("/api/oauth"),
+    /** 手动 Token 配置：服务端先向服务商验一次（GitHub /user、飞书云盘列表），通过才加密保存。 */
+    saveToken: (provider: "github" | "feishu", token: string) =>
+      request<{ ok: true; provider: "github" | "feishu"; keyHint: string; accountLabel: string | null }>(
+        `/api/oauth/${provider}/token`,
+        { method: "POST", body: JSON.stringify({ token }) },
+      ),
     disconnect: (provider: "github" | "feishu") =>
       request<{ ok: true }>(`/api/oauth/${provider}`, { method: "DELETE" }),
     startUrl: (provider: "github" | "feishu") => `/api/oauth/${provider}/start`,
@@ -85,25 +94,6 @@ export const api = {
       request<{ ok: true }>("/api/model-auth/logout", {
         method: "POST",
         body: JSON.stringify({ provider }),
-      }),
-    oauthStart: (provider: string) =>
-      request<ModelLoginSessionSnapshot>("/api/model-auth/oauth/start", {
-        method: "POST",
-        body: JSON.stringify({ provider }),
-      }),
-    oauthStatus: (sessionId: string) =>
-      request<ModelLoginSessionSnapshot>(
-        `/api/model-auth/oauth/status?sessionId=${encodeURIComponent(sessionId)}`,
-      ),
-    oauthAnswer: (sessionId: string, promptId: string, value: string) =>
-      request<ModelLoginSessionSnapshot>("/api/model-auth/oauth/answer", {
-        method: "POST",
-        body: JSON.stringify({ sessionId, promptId, value }),
-      }),
-    oauthCancel: (sessionId: string) =>
-      request<ModelLoginSessionSnapshot>("/api/model-auth/oauth/cancel", {
-        method: "POST",
-        body: JSON.stringify({ sessionId }),
       }),
   },
 

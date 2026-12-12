@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   catalogModelOptions,
   modelRefValue,
-  oauthFlowForProvider,
+  normalizeStoredModelCredential,
   parseModelRef,
   sortCatalogProviders,
   type ModelCatalog,
@@ -33,17 +33,40 @@ describe("modelRefValue / parseModelRef", () => {
   });
 });
 
-describe("oauthFlowForProvider", () => {
-  it("classifies pi-ai OAuth flows", () => {
-    expect(oauthFlowForProvider("github-copilot")).toBe("device_code");
-    expect(oauthFlowForProvider("kimi-coding")).toBe("device_code");
-    expect(oauthFlowForProvider("meta")).toBe("device_code");
-    expect(oauthFlowForProvider("xai")).toBe("device_code");
-    expect(oauthFlowForProvider("anthropic")).toBe("browser_manual");
-    expect(oauthFlowForProvider("openai")).toBe("browser_manual");
-    expect(oauthFlowForProvider("openrouter")).toBe("browser_manual");
-    expect(oauthFlowForProvider("openai-codex")).toBe("device_or_browser");
-    expect(oauthFlowForProvider("deepseek")).toBeUndefined();
+describe("normalizeStoredModelCredential", () => {
+  it("passes api_key credentials through (with env)", () => {
+    expect(
+      normalizeStoredModelCredential("deepseek", {
+        type: "api_key",
+        key: "sk-deep",
+        env: { BASE_URL: "https://x" },
+      }),
+    ).toEqual({ type: "api_key", key: "sk-deep", env: { BASE_URL: "https://x" } });
+    expect(normalizeStoredModelCredential("deepseek", { type: "api_key", key: "  " })).toBeUndefined();
+  });
+
+  it("converts a legacy OpenRouter OAuth credential (access = permanent API key) to api_key", () => {
+    expect(
+      normalizeStoredModelCredential("openrouter", {
+        type: "oauth",
+        access: "sk-or-v1-abc",
+        refresh: "",
+        expires: Number.MAX_SAFE_INTEGER,
+      }),
+    ).toEqual({ type: "api_key", key: "sk-or-v1-abc" });
+  });
+
+  it("drops other providers' legacy OAuth credentials instead of deriving from them", () => {
+    expect(
+      normalizeStoredModelCredential("anthropic", {
+        type: "oauth",
+        access: "sk-ant-oat01-...",
+        refresh: "r",
+        expires: 123,
+      }),
+    ).toBeUndefined();
+    expect(normalizeStoredModelCredential("openai", null)).toBeUndefined();
+    expect(normalizeStoredModelCredential("openai", "junk")).toBeUndefined();
   });
 });
 
@@ -54,7 +77,6 @@ function entry(partial: Partial<ModelProviderCatalogEntry>): ModelProviderCatalo
     models: ["deepseek-chat"],
     modelCount: 1,
     apiKey: { name: "DeepSeek API key", envVars: ["DEEPSEEK_API_KEY"] },
-    oauth: null,
     credential: null,
     ...partial,
   };
@@ -71,7 +93,7 @@ describe("catalogModelOptions / sortCatalogProviders", () => {
           name: "Anthropic",
           models: ["claude-sonnet-4-5"],
           modelCount: 1,
-          credential: { type: "oauth", updatedAt: "2026-01-01T00:00:00Z" },
+          credential: { type: "api_key", updatedAt: "2026-01-01T00:00:00Z" },
         }),
         entry({ id: "openai", name: "OpenAI", models: ["gpt-4.1-mini"], modelCount: 1 }),
       ],
@@ -81,7 +103,7 @@ describe("catalogModelOptions / sortCatalogProviders", () => {
     expect(options.map((option) => option.value)).toContain("openai::gpt-4.1-mini");
     expect(options.map((option) => option.value)).not.toContain("deepseek::deepseek-chat");
     expect(options.find((option) => option.value.startsWith("anthropic::"))?.description).toContain(
-      "网页",
+      "API Key",
     );
   });
 

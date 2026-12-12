@@ -1,6 +1,9 @@
 /**
- * 第三方 OAuth 凭据（GitHub / 飞书）：读取 Web 端授权后存入 `oauth_connections` 的加密 token，
- * 供 Connector 工具调用外部 API；access token 临近过期时用 refresh token 换新并回写。
+ * 第三方凭据（GitHub / 飞书）：读取 Web 端存入 `oauth_connections` 的加密 token，
+ * 供 Connector 工具调用外部 API。两种来源共用一张表：
+ * - 手动 Token 配置：用户分别粘贴的 PAT / user_access_token（scopes 含 `manual_token` 标记），
+ *   不过期自动刷新，失效就提示回设置页重新粘贴；
+ * - OAuth 授权：新窗口授权换到的 token，临近过期时用 refresh token 换新并回写。
  *
  * 连接记录按用户（owner）保存，Agent 只知道 workspaceId，因此先由 workspaces.owner_id 反查用户；
  * token 明文只在本次调用内停留，工具结果不回显。
@@ -10,6 +13,9 @@ import { decryptSecret, encryptSecret } from "./crypto.js";
 import { q, sbGet, sbWrite } from "./supabase.js";
 
 export type OAuthProviderId = "github" | "feishu";
+
+/** 手动 Token 配置的 scopes 来源标记（与 Web 端 lib/oauth.ts 同步，改一处记得同步另一处）。 */
+export const MANUAL_TOKEN_SCOPE = "manual_token";
 
 export const OAUTH_PROVIDER_LABELS: Record<OAuthProviderId, string> = {
   github: "GitHub",
@@ -33,6 +39,8 @@ export interface OAuthCredential {
   refreshToken?: string;
   expiresAt: string | null;
   scopes: string[];
+  /** 手动粘贴的 Token（非 OAuth）：没有 refresh，调用失败时提示重新粘贴而不是自动刷新。 */
+  manualToken?: boolean;
 }
 
 interface NormalizedToken {
@@ -206,7 +214,7 @@ async function refreshOAuthToken(
   const { clientId, clientSecret, missing } = providerAppConfig(env, provider);
   if (missing.length > 0 || !clientId || !clientSecret) {
     throw new OAuthConfigurationError(
-      `${label} 授权已过期且无法自动刷新：服务端未配置 ${missing.join("、") || "OAuth 应用凭据"}。`,
+      `${label} 授权已过期且无法自动刷新：服务端未配置 ${missing.join("、") || "OAuth 应用凭据"}；请在「设置 → 第三方授权」重新连接，或直接改粘贴 Token。`,
     );
   }
 
@@ -239,8 +247,8 @@ async function refreshOAuthToken(
 }
 
 /**
- * 读取可用的 access token：连接不存在 / 已撤销时给出明确重连指引；
- * 过期且有 refresh token 则刷新并回写（轮换的新 refresh token 一并保存）。
+ * 读取可用的 access token：没有配置 / 已撤销时给出明确指引（粘贴 Token 或 OAuth 连接）；
+ * 手动 Token 直接返回（不刷新）；OAuth 凭据过期且有 refresh token 则刷新并回写。
  */
 export async function getOAuthCredential(
   env: Env,
@@ -251,17 +259,34 @@ export async function getOAuthCredential(
   const ownerId = await loadWorkspaceOwnerId(env, workspaceId);
   const row = await loadConnectionRow(env, ownerId, provider);
   if (!row) {
-    throw new Error(`尚未连接${label}，请先在「Agent 设置 → 第三方授权」完成连接。`);
+    throw new Error(
+      `尚未配置${label}凭据，请先在「设置 → 第三方授权」粘贴 ${label} Token（或完成 OAuth 连接）后再试。`,
+    );
   }
   if (row.status === "revoked") {
-    throw new Error(`${label} 授权已被撤销，请在「Agent 设置 → 第三方授权」重新连接。`);
+    throw new Error(`${label} 凭据已被撤销，请在「设置 → 第三方授权」重新粘贴 Token 或重新连接。`);
   }
 
   let accessToken: string;
   try {
     accessToken = await decryptSecret(env, row.access_enc);
   } catch {
-    throw new Error(`已保存的${label}凭据无法解密，请在「Agent 设置 → 第三方授权」重新连接。`);
+    throw new Error(`已保存的${label}凭据无法解密，请在「设置 → 第三方授权」重新配置 Token。`);
+  }
+
+  const scopes = row.scopes ?? [];
+  const isManualToken = scopes.includes(MANUAL_TOKEN_SCOPE);
+  if (isManualToken) {
+    if (row.status === "expired") {
+      throw new Error(`${label} Token 已失效，请在「设置 → 第三方授权」重新粘贴 Token。`);
+    }
+    return {
+      provider,
+      accessToken,
+      expiresAt: row.expires_at,
+      scopes,
+      manualToken: true,
+    };
   }
 
   let refreshToken: string | undefined;
@@ -273,7 +298,6 @@ export async function getOAuthCredential(
     }
   }
 
-  const scopes = row.scopes ?? [];
   const needsRefresh = isTokenExpired(row.expires_at) || row.status === "expired";
   if (!needsRefresh) {
     return {
@@ -287,7 +311,7 @@ export async function getOAuthCredential(
 
   if (!refreshToken) {
     if (row.status === "active") await markConnectionExpired(env, row.id);
-    throw new Error(`${label} 授权已过期且没有可用的 refresh token，请在「Agent 设置 → 第三方授权」重新连接。`);
+    throw new Error(`${label} 授权已过期且没有可用的 refresh token，请在「设置 → 第三方授权」重新连接或改粘贴 Token。`);
   }
 
   let refreshed: NormalizedToken;
@@ -298,7 +322,7 @@ export async function getOAuthCredential(
     const detail = error instanceof Error ? error.message : "unknown error";
     if (/invalid_grant|expired|revoked|invalid.*token/i.test(detail)) {
       await markConnectionExpired(env, row.id);
-      throw new Error(`${label} 授权已过期或已被撤销，请在「Agent 设置 → 第三方授权」重新连接。`);
+      throw new Error(`${label} 授权已过期或已被撤销，请在「设置 → 第三方授权」重新连接或改粘贴 Token。`);
     }
     throw error;
   }
@@ -352,12 +376,19 @@ export async function fetchProviderJson(
     payload = text;
   }
 
+  // Token 被服务商拒绝（过期/撤销/权限不足）：手动 Token 提示重新粘贴，OAuth 提示重新连接——
+  // 别让模型拿着原始 401 反复重试。
+  const authHint = credential.manualToken
+    ? `。已保存的${label} Token 可能已过期或权限不足，请在「设置 → 第三方授权」重新粘贴 Token`
+    : `。已保存的${label}凭据可能已失效，请在「设置 → 第三方授权」重新连接或改粘贴 Token`;
   if (!response.ok) {
-    throw new Error(`${label} API 请求失败 (${response.status}): ${extractErrorMessage(payload, text.slice(0, 200) || "unknown error")}`);
+    const hint = response.status === 401 ? authHint : "";
+    throw new Error(`${label} API 请求失败 (${response.status}): ${extractErrorMessage(payload, text.slice(0, 200) || "unknown error")}${hint}`);
   }
-  // 飞书 OpenAPI 的业务错误也走 HTTP 200 + code ≠ 0。
+  // 飞书 OpenAPI 的业务错误也走 HTTP 200 + code ≠ 0（99991663=token 过期/无效）。
   if (provider === "feishu" && isRecord(payload) && typeof payload.code === "number" && payload.code !== 0) {
-    throw new Error(`${label} API 请求失败 (code ${payload.code}): ${extractErrorMessage(payload, "unknown error")}`);
+    const hint = payload.code === 99991663 || payload.code === 99991664 ? authHint : "";
+    throw new Error(`${label} API 请求失败 (code ${payload.code}): ${extractErrorMessage(payload, "unknown error")}${hint}`);
   }
   return payload;
 }

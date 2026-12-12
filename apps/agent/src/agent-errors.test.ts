@@ -42,14 +42,23 @@ describe("describeAgentError", () => {
     );
   });
 
-  it("guides to re-login when the provider is not configured", () => {
-    expect(describeAgentError("Provider is not configured: anthropic")).toContain("尚未登录");
-    expect(describeAgentError("Unknown provider: anthropic")).toContain("模型登录");
+  it("guides to configure an API key when the provider is not configured", () => {
+    expect(describeAgentError("Provider is not configured: anthropic")).toContain("尚未配置凭据");
+    expect(describeAgentError("Unknown provider: anthropic")).toContain("模型管理");
   });
 
-  it("guides to re-login when OAuth refresh fails", () => {
-    expect(describeAgentError("OAuth refresh failed for anthropic")).toContain("重新登录");
-    expect(describeAgentError('{"error":"invalid_grant"}')).toContain("重新登录");
+  it("guides to switch to an API key when legacy OAuth derivation fails", () => {
+    const raw =
+      "OAuth auth derivation failed for openrouter: Cannot read properties of undefined (reading 'endsWith')";
+    const message = describeAgentError(raw);
+    expect(message).toContain("已停用的网页登录凭据");
+    expect(message).toContain("API Key");
+    expect(message).not.toContain("endsWith");
+  });
+
+  it("guides to reconfigure with an API key when OAuth refresh fails", () => {
+    expect(describeAgentError("OAuth refresh failed for anthropic")).toContain("API Key");
+    expect(describeAgentError('{"error":"invalid_grant"}')).toContain("API Key");
   });
 
   it("keeps other rate limits generic and truncates unknown raw errors", () => {

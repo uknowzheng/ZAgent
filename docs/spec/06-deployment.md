@@ -61,8 +61,8 @@ ZAgent/
 | `R2_ACCOUNT_ID` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | R2 签名 |
 | `R2_BUCKET` | `zagent-files` |
 | `TOKEN_ENC_KEY` | 第三方 token 加密 |
-| `GITHUB_CLIENT_ID/SECRET` | GitHub OAuth：Web 授权换 token + Agent 过期刷新（两边配同一组） |
-| `FEISHU_APP_ID/SECRET` | 飞书 OAuth：同上；飞书应用后台需预开 `offline_access`、`drive:drive:readonly`、`docx:document:readonly`、`auth:user.id:read` |
+| `GITHUB_CLIENT_ID/SECRET` | 可选，GitHub OAuth：Web 授权换 token + Agent 过期刷新（两边配同一组）；不配可直接在设置里粘贴 GitHub PAT |
+| `FEISHU_APP_ID/SECRET` | 可选，飞书 OAuth：同上；飞书应用后台需预开 `offline_access`、`drive:drive:readonly`、`docx:document:readonly`、`auth:user.id:read`；不配可直接在设置里粘贴飞书 `user_access_token`（约 2 小时有效） |
 
 ### 3.3 路由保护
 
@@ -207,7 +207,7 @@ jobs:
 - [ ] R2 上传/下载/删除闭环
 - [ ] 文件深度/大小/配额校验生效
 - [ ] A2UI catalog 能力协商 + 渲染 + action 回传
-- [ ] 第三方 OAuth 授权/刷新/撤销
+- [ ] 第三方连接：手动 Token 配置（GitHub PAT / 飞书 user_access_token）或 OAuth 授权/刷新/撤销；模型凭据一律 API Key / Token，不走 OAuth 派生
 - [ ] 开发面板仅 dev 可见
 - [ ] 限流与成本上限
 - [ ] 备份与恢复演练

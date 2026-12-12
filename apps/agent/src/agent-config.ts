@@ -106,7 +106,7 @@ export async function loadSubAgentNames(
 
 /**
  * 用户在设置里填的模型名 → 运行时模型引用。
- * 规范引用 "provider::modelId"（「模型登录」目录模型）直接拆分；
+ * 规范引用 "provider::modelId"（「模型管理」目录模型）直接拆分；
  * 旧值：带 / 为完整 id（走 OpenRouter），裸名补 openai/ 前缀。
  */
 export function resolveConfigModel(
@@ -383,7 +383,7 @@ export function buildLoadedCapabilitiesSection(options: LoadedCapabilitiesOption
       (provider) => OAUTH_PROVIDER_CAPABILITY_LINES[provider] ?? `- ${provider}`,
     );
     blocks.push(
-      `### Connected third-party accounts\n${lines.join("\n")}\nTheir saved authorizations are available; call these Connector tools directly when the task needs them. If a Connector tool reports the authorization expired, tell the user to 重新连接 in Agent Settings → 第三方授权.`,
+      `### Connected third-party accounts\n${lines.join("\n")}\nTheir saved Token / authorization is available; call these Connector tools directly when the task needs them. If a Connector tool reports the credential expired, tell the user to 重新粘贴 Token 或重新连接 in Settings → 第三方授权.`,
     );
   }
 

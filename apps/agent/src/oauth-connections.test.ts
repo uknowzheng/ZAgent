@@ -109,7 +109,7 @@ describe("getOAuthCredential / fetchProviderJson (mocked Supabase REST + GitHub)
         throw new Error(`unexpected fetch: ${url}`);
       }),
     );
-    await expect(getOAuthCredential(makeEnv(), "ws-1", "github")).rejects.toThrow(/尚未连接GitHub/);
+    await expect(getOAuthCredential(makeEnv(), "ws-1", "github")).rejects.toThrow(/尚未配置GitHub凭据/);
   });
 
   it("decrypts the saved token and sends it as Bearer to the provider API", async () => {
@@ -197,5 +197,94 @@ describe("getOAuthCredential / fetchProviderJson (mocked Supabase REST + GitHub)
     expect(patches[0]?.status).toBe("active");
     expect(await decryptSecret(env, String(patches[0]?.access_enc))).toBe("gho_new");
     expect(await decryptSecret(env, String(patches[0]?.refresh_enc))).toBe("ghr_new");
+  });
+
+  it("returns a manually configured token as-is without ever trying to refresh it", async () => {
+    const env = makeEnv();
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        if (url.includes("/workspaces?")) return jsonResponse([{ owner_id: "user-1" }]);
+        if (url.includes("/oauth_connections?")) {
+          return jsonResponse([
+            {
+              id: "conn-1",
+              user_id: "user-1",
+              provider: "feishu",
+              access_enc: await encryptSecret(env, "u-manual-token"),
+              refresh_enc: null,
+              scopes: ["manual_token"],
+              expires_at: "2000-01-01T00:00:00.000Z",
+              status: "active",
+            },
+          ]);
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+
+    const credential = await getOAuthCredential(env, "ws-1", "feishu");
+    expect(credential.accessToken).toBe("u-manual-token");
+    expect(credential.manualToken).toBe(true);
+    expect(urls.some((url) => url.includes("/authen/v2/oauth/token"))).toBe(false);
+  });
+
+  it("tells the user to re-paste when a manually configured token is marked expired", async () => {
+    const env = makeEnv();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/workspaces?")) return jsonResponse([{ owner_id: "user-1" }]);
+        if (url.includes("/oauth_connections?")) {
+          return jsonResponse([
+            {
+              id: "conn-1",
+              user_id: "user-1",
+              provider: "github",
+              access_enc: await encryptSecret(env, "ghp_manual"),
+              refresh_enc: null,
+              scopes: ["manual_token"],
+              expires_at: null,
+              status: "expired",
+            },
+          ]);
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+
+    await expect(getOAuthCredential(env, "ws-1", "github")).rejects.toThrow(/重新粘贴 Token/);
+  });
+
+  it("adds re-paste guidance when the provider rejects a manually configured token (401)", async () => {
+    const env = makeEnv();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/workspaces?")) return jsonResponse([{ owner_id: "user-1" }]);
+        if (url.includes("/oauth_connections?")) {
+          return jsonResponse([
+            {
+              id: "conn-1",
+              user_id: "user-1",
+              provider: "github",
+              access_enc: await encryptSecret(env, "ghp_stale"),
+              refresh_enc: null,
+              scopes: ["manual_token"],
+              expires_at: null,
+              status: "active",
+            },
+          ]);
+        }
+        if (url === "https://api.github.com/user") return jsonResponse({ message: "Bad credentials" }, 401);
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+
+    await expect(
+      fetchProviderJson(env, "ws-1", "github", "https://api.github.com/user"),
+    ).rejects.toThrow(/重新粘贴 Token/);
   });
 });

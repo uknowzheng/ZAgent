@@ -26,8 +26,8 @@ export interface SettingsSection {
 export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "account", label: "账号", icon: "👤", group: "通用", description: "账号信息与角色" },
   { id: "workspace", label: "工作区", icon: "🗂️", group: "通用", description: "存储空间与配额" },
-  { id: "oauth", label: "第三方授权", icon: "🔗", group: "通用", description: "GitHub / 飞书连接" },
-  { id: "model-auth", label: "模型管理", icon: "🔐", group: "通用", description: "管理 pi-ai Provider 的 API Key、网页登录凭据与模型目录" },
+  { id: "oauth", label: "第三方授权", icon: "🔗", group: "通用", description: "GitHub / 飞书 Token 配置与 OAuth 连接" },
+  { id: "model-auth", label: "模型管理", icon: "🔐", group: "通用", description: "按 Provider 配置 API Key / Token 与模型目录" },
   { id: "skills", label: "Skills", icon: "🧩", group: "Agent 与扩展", description: "声明式工作流配置" },
   { id: "mcp", label: "MCP Server", icon: "🔌", group: "Agent 与扩展", description: "HTTP / SSE MCP 服务" },
   { id: "agents", label: "Agent 设置", icon: "🤖", group: "Agent 与扩展", description: "Agent 列表：主 Agent 与子 Agent 的人设、模型与工具" },
@@ -61,9 +61,13 @@ export interface SettingsProfile {
   role: string;
 }
 
-/** OAuth 连接状态（api.oauth.list 的元素）。 */
+/** 第三方连接状态（api.oauth.list 的元素）：手动 Token 与 OAuth 授权共用一张表、两种来源。 */
 export interface OAuthConnection {
   provider: "github" | "feishu";
+  /** token = 手动粘贴的 Token；oauth = 官方授权（新窗口）换到的凭据。 */
+  source: "token" | "oauth";
+  /** Token 末 4 位提示（手动 Token 才有；OAuth 凭据不回显）。 */
+  keyHint: string | null;
   scopes: string[];
   expiresAt: string | null;
   status: string;
@@ -71,6 +75,20 @@ export interface OAuthConnection {
 }
 
 export const OAUTH_PROVIDERS = [
-  { id: "github" as const, name: "GitHub", hint: "读取仓库、Issue、Pull Request" },
-  { id: "feishu" as const, name: "飞书", hint: "读取文档、消息与日程" },
+  {
+    id: "github" as const,
+    name: "GitHub",
+    hint: "粘贴 Personal Access Token 后 Agent 可读取仓库、Issue、Pull Request",
+    tokenHelp:
+      "在 GitHub「Settings → Developer settings → Personal access tokens」创建只读 Token（fine-grained 选仓库的 Contents / Metadata / Issues，或 classic 勾 repo + read:user），粘贴到下面保存。",
+    tokenPlaceholder: "粘贴 GitHub Personal Access Token",
+  },
+  {
+    id: "feishu" as const,
+    name: "飞书",
+    hint: "粘贴用户访问凭证后 Agent 可读取云盘与文档",
+    tokenHelp:
+      "粘贴飞书 user_access_token（用户访问凭证，需开通 drive:drive:readonly、docx:document:readonly、auth:user.id:read，有效期约 2 小时；过期后回这里重新粘贴）。",
+    tokenPlaceholder: "粘贴飞书 user_access_token",
+  },
 ];

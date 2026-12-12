@@ -337,7 +337,7 @@ export class WorkspaceAgent implements DurableObject {
       this.runtime.mainAgentToolNames = mainRuntime.toolNames;
       this.runtime.mainAgentName = mainRuntime.name;
 
-      // 「模型登录」新保存的凭据：把对应 Provider 注册进 Models（本轮主/子 Agent 共用同一实例）；
+      // 「模型管理」新保存的凭据：把对应 Provider 注册进 Models（本轮主/子 Agent 共用同一实例）；
       // 本轮配置的模型 Provider 也一并确保注册（平台 env 密钥走 ambient 解析）。
       await this.syncModelProviders(false, mainRuntime.modelRef?.provider).catch(() => undefined);
 
