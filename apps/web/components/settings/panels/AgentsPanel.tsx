@@ -109,7 +109,6 @@ function ToolPicker({
   );
 }
 
-
 /** Skill / MCP 已加载名单勾选：停用项不可选（运行时不会加载）；全选已启用等价于存空名单（加载全部）。 */
 function RefListPicker({
   title,
@@ -219,6 +218,10 @@ function ModelInput({
   );
 }
 
+/**
+ * Agent 设置：左侧是 Agent 列表（主 Agent 置顶、不可删除），右侧是选中 Agent 的配置。
+ * 新建子 Agent 也在右侧表单中进行；主 Agent 的人设 / 模型 / 工具 / Skill / MCP 保存后下一条对话生效。
+ */
 export function AgentsPanel() {
   const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -228,6 +231,19 @@ export function AgentsPanel() {
   const [submitting, setSubmitting] = useState(false);
   /** 正在删除的子 Agent id：对应行按钮显示转圈并禁用。 */
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+
+  /** 左列表选中项；null 时默认落到主 Agent。 */
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  /** 右侧是否处于「新建子 Agent」表单。 */
+  const [creating, setCreating] = useState(false);
+
+  // 编辑表单（主 / 子共用）
+  const [editName, setEditName] = useState("");
+  const [editModel, setEditModel] = useState("");
+  const [editPrompt, setEditPrompt] = useState("");
+  const [editTools, setEditTools] = useState<string[]>([]);
+  const [editSkillIds, setEditSkillIds] = useState<string[]>([]);
+  const [editMcpIds, setEditMcpIds] = useState<string[]>([]);
 
   // 新建子 Agent 表单
   const [newName, setNewName] = useState("");
@@ -239,14 +255,14 @@ export function AgentsPanel() {
   const [newSkillIds, setNewSkillIds] = useState<string[]>([]);
   const [newMcpIds, setNewMcpIds] = useState<string[]>([]);
 
-  // 编辑表单（主 / 子共用)
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState("");
-  const [editModel, setEditModel] = useState("");
-  const [editPrompt, setEditPrompt] = useState("");
-  const [editTools, setEditTools] = useState<string[]>([]);
-  const [editSkillIds, setEditSkillIds] = useState<string[]>([]);
-  const [editMcpIds, setEditMcpIds] = useState<string[]>([]);
+  const mainAgent = useMemo(
+    () => agents.find((agent) => agent.kind === "main") ?? null,
+    [agents],
+  );
+  const selectedAgent = useMemo(
+    () => (creating ? null : (agents.find((agent) => agent.id === selectedId) ?? mainAgent)),
+    [agents, selectedId, creating, mainAgent],
+  );
 
   // 勾选器条目：Skill 显示步骤摘要，MCP 显示传输方式 + endpoint
   const skillItems = useMemo(
@@ -268,11 +284,6 @@ export function AgentsPanel() {
         enabled: server.enabled,
       })),
     [mcpServers],
-  );
-
-  const editingAgent = useMemo(
-    () => agents.find((agent) => agent.id === editingId) ?? null,
-    [agents, editingId],
   );
 
   const refresh = useCallback(async () => {
@@ -319,26 +330,39 @@ export function AgentsPanel() {
     void refresh();
   }, [refresh]);
 
-  function startEdit(agent: AgentConfig) {
-    setEditingId(agent.id);
-    setEditName(agent.name);
-    setEditModel(agent.model ?? "");
-    setEditPrompt(agent.systemPrompt ?? "");
-    setEditTools(resolveAgentToolNames(agent.toolNames));
+  // 选中 Agent 变化（或列表刷新）时回填右侧表单。
+  useEffect(() => {
+    if (creating || !selectedAgent) return;
+    setEditName(selectedAgent.name);
+    setEditModel(selectedAgent.model ?? "");
+    setEditPrompt(selectedAgent.systemPrompt ?? "");
+    setEditTools(resolveAgentToolNames(selectedAgent.toolNames));
     // 已存名单为空 = 加载全部已启用项（与运行时语义一致）
-    setEditSkillIds(resolveSelectedIds(agent.skillIds, skills));
-    setEditMcpIds(resolveSelectedIds(agent.mcpIds, mcpServers));
+    setEditSkillIds(resolveSelectedIds(selectedAgent.skillIds, skills));
+    setEditMcpIds(resolveSelectedIds(selectedAgent.mcpIds, mcpServers));
+  }, [selectedAgent, creating, skills, mcpServers]);
+
+  function selectAgent(agent: AgentConfig) {
+    setCreating(false);
+    setSelectedId(agent.id);
     setNotice(null);
   }
 
-  function cancelEdit() {
-    setEditingId(null);
-    setEditName("");
-    setEditModel("");
-    setEditPrompt("");
-    setEditTools([]);
-    setEditSkillIds([]);
-    setEditMcpIds([]);
+  function startCreate() {
+    setCreating(true);
+    setSelectedId(null);
+    setNotice(null);
+    setNewName("");
+    setNewModel("");
+    setNewPrompt("");
+    setNewTools(AGENT_TOOLS.map((tool) => tool.name));
+    setNewSkillIds(skills.filter((skill) => skill.enabled).map((skill) => skill.id));
+    setNewMcpIds(mcpServers.filter((server) => server.enabled).map((server) => server.id));
+  }
+
+  function cancelCreate() {
+    setCreating(false);
+    setSelectedId(null);
   }
 
   const canSaveNewRefs =
@@ -352,7 +376,7 @@ export function AgentsPanel() {
     if (!newName.trim() || newTools.length === 0 || !canSaveNewRefs || submitting) return;
     setSubmitting(true);
     try {
-      await api.agents.create({
+      const created = await api.agents.create({
         name: newName.trim(),
         model: newModel.trim() || null,
         systemPrompt: newPrompt.trim() || null,
@@ -360,12 +384,9 @@ export function AgentsPanel() {
         skillIds: toStoredIds(newSkillIds, skills),
         mcpIds: toStoredIds(newMcpIds, mcpServers),
       });
-      setNewName("");
-      setNewModel("");
-      setNewPrompt("");
-      setNewTools(AGENT_TOOLS.map((tool) => tool.name));
-      // refresh() 会把新建表单重置为全部已启用项
-      setNotice("子 Agent 已创建");
+      setCreating(false);
+      setSelectedId(created.id);
+      setNotice(`子 Agent「${created.name}」已创建`);
       await refresh();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "创建失败");
@@ -376,7 +397,7 @@ export function AgentsPanel() {
 
   async function saveEdit() {
     if (
-      !editingAgent ||
+      !selectedAgent ||
       !editName.trim() ||
       editTools.length === 0 ||
       !canSaveEditRefs ||
@@ -385,8 +406,8 @@ export function AgentsPanel() {
       return;
     setSubmitting(true);
     try {
-      const kindLabel = editingAgent.kind === "main" ? "主 Agent" : "子 Agent";
-      await api.agents.update(editingAgent.id, {
+      const kindLabel = selectedAgent.kind === "main" ? "主 Agent" : "子 Agent";
+      await api.agents.update(selectedAgent.id, {
         name: editName.trim(),
         model: editModel.trim() || null,
         systemPrompt: editPrompt.trim() || null,
@@ -395,11 +416,10 @@ export function AgentsPanel() {
         mcpIds: toStoredIds(editMcpIds, mcpServers),
       });
       setNotice(
-        editingAgent.kind === "main"
+        selectedAgent.kind === "main"
           ? `「${editName.trim()}」已保存，下一条对话起生效`
           : `${kindLabel}「${editName.trim()}」已更新`,
       );
-      cancelEdit();
       await refresh();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "保存失败");
@@ -414,7 +434,7 @@ export function AgentsPanel() {
     setPendingDeleteId(agent.id);
     try {
       await api.agents.remove(agent.id);
-      if (editingId === agent.id) cancelEdit();
+      if (selectedId === agent.id) setSelectedId(null);
       setNotice(`子 Agent「${agent.name}」已删除`);
       await refresh();
     } catch (error) {
@@ -433,175 +453,230 @@ export function AgentsPanel() {
           {notice}
         </div>
       )}
-      <section className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
-        <h2 className="text-sm font-medium text-slate-700">Agent 列表</h2>
-        <p className="mt-1 text-xs text-slate-400">
-          默认有一个主 Agent（不可删除），可设置人设、模型、启用工具，以及加载哪些 Skill / MCP
-          Server（全选已启用 = 加载全部），保存后下一条对话生效；
-          子 Agent 由主 Agent 通过 subagent 工具调用，可用 agentName 指定按其自身配置执行。
-        </p>
 
-        <ul className="mt-4 space-y-2">
-          {agents.map((agent) => {
-            const isMain = agent.kind === "main";
-            const isEditing = editingId === agent.id;
-            return (
-              <li
-                key={agent.id}
-                className={`flex items-center justify-between rounded-xl border px-4 py-3 ${
-                  isMain ? "border-brand-100 bg-brand-50/40" : "border-slate-100"
-                } ${isEditing ? "ring-1 ring-brand-300" : ""}`}
+      <section className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
+        <div className="flex flex-col md:flex-row">
+          {/* 左侧：Agent 列表 */}
+          <div className="shrink-0 border-b border-slate-100 bg-brand-50/40 p-3 md:w-56 md:border-b-0 md:border-r">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="text-sm font-medium text-slate-700">Agent 列表</h2>
+              <button
+                onClick={startCreate}
+                className={`rounded-lg px-2 py-1 text-xs ${
+                  creating
+                    ? "bg-brand-100 font-medium text-brand-700"
+                    : "text-brand-600 hover:bg-white"
+                }`}
               >
-                <div className="min-w-0">
-                  <p className="truncate text-sm text-slate-700">
-                    {agent.name}
-                    <span
-                      className={`ml-2 rounded px-1.5 py-0.5 text-[10px] ${
-                        isMain
-                          ? "bg-brand-100 text-brand-700"
-                          : "bg-slate-100 text-slate-500"
+                + 新建
+              </button>
+            </div>
+            <p className="mt-1 px-1 text-[11px] text-slate-400">
+              主 Agent 固定置顶；点选后在右侧编辑配置
+            </p>
+
+            <ul className="mt-2 space-y-1">
+              {agents.map((agent) => {
+                const isMain = agent.kind === "main";
+                const active = !creating && selectedAgent?.id === agent.id;
+                return (
+                  <li key={agent.id}>
+                    <button
+                      onClick={() => selectAgent(agent)}
+                      aria-current={active ? "true" : undefined}
+                      className={`w-full rounded-lg px-2.5 py-2 text-left transition ${
+                        active
+                          ? "bg-white shadow-sm ring-1 ring-brand-200"
+                          : "hover:bg-white/70"
                       }`}
                     >
-                      {isMain ? "主 Agent" : "子 Agent"}
-                    </span>
-                  </p>
-                  <p className="truncate text-xs text-slate-400">
-                    {agent.model ?? "默认模型"} · {toolSummary(agent)} ·{" "}
-                    {refSummary(agent.skillIds.length, "Skill")} ·{" "}
-                    {refSummary(agent.mcpIds.length, "MCP")}
-                    {agent.systemPrompt
-                      ? ` · ${agent.systemPrompt.length > 40 ? `${agent.systemPrompt.slice(0, 40)}…` : agent.systemPrompt}`
-                      : " · 未设置人设（系统提示词）"}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2 text-xs">
+                      <span className="flex items-center gap-1.5">
+                        <span
+                          className={`min-w-0 flex-1 truncate text-sm ${
+                            active ? "font-medium text-slate-800" : "text-slate-600"
+                          }`}
+                        >
+                          {agent.name}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded px-1 py-0.5 text-[10px] ${
+                            isMain
+                              ? "bg-brand-100 text-brand-700"
+                              : "bg-slate-100 text-slate-500"
+                          }`}
+                        >
+                          {isMain ? "主" : "子"}
+                        </span>
+                      </span>
+                      <span className="mt-0.5 block truncate text-[11px] text-slate-400">
+                        {agent.model ?? "默认模型"} · {toolSummary(agent)}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+              {agents.length === 0 && (
+                <li className="px-1 py-2 text-[11px] text-slate-400">
+                  还没有 Agent 配置，刷新后应出现默认主 Agent
+                </li>
+              )}
+            </ul>
+          </div>
+
+          {/* 右侧：选中 Agent 的配置 */}
+          <div className="min-w-0 flex-1 p-5">
+            {creating ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-medium text-slate-700">新建子 Agent</h3>
                   <button
-                    onClick={() => startEdit(agent)}
-                    className="text-brand-600 hover:underline"
+                    onClick={cancelCreate}
+                    className="text-xs text-slate-400 hover:text-slate-600"
                   >
-                    编辑
+                    取消
                   </button>
-                  {!isMain && (
+                </div>
+                <input
+                  value={newName}
+                  onChange={(event) => setNewName(event.target.value)}
+                  placeholder="子 Agent 名称"
+                  maxLength={64}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+                />
+                <ModelInput value={newModel} onChange={setNewModel} listKey="new" />
+                <textarea
+                  value={newPrompt}
+                  onChange={(event) => setNewPrompt(event.target.value)}
+                  placeholder="人设（系统提示词）"
+                  rows={3}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+                />
+                <ToolPicker selected={newTools} onChange={setNewTools} />
+                <RefListPicker
+                  title="已加载 Skill"
+                  items={skillItems}
+                  selected={newSkillIds}
+                  onChange={setNewSkillIds}
+                  emptyText="还没有配置 Skill，去「Skills」面板新建；新建后回到这里勾选加载。"
+                />
+                <RefListPicker
+                  title="已加载 MCP"
+                  items={mcpItems}
+                  selected={newMcpIds}
+                  onChange={setNewMcpIds}
+                  emptyText="还没有配置 MCP Server，去「MCP」面板新建；新建后回到这里勾选加载。"
+                />
+                <button
+                  onClick={() => void createAgent()}
+                  disabled={
+                    !newName.trim() || newTools.length === 0 || !canSaveNewRefs || submitting
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs text-white disabled:opacity-50"
+                >
+                  {submitting && <Spinner />}
+                  {submitting ? "创建中…" : "新增子 Agent"}
+                </button>
+              </div>
+            ) : selectedAgent ? (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-medium text-slate-700">
+                      {selectedAgent.name}
+                      <span
+                        className={`ml-2 rounded px-1.5 py-0.5 text-[10px] ${
+                          selectedAgent.kind === "main"
+                            ? "bg-brand-100 text-brand-700"
+                            : "bg-slate-100 text-slate-500"
+                        }`}
+                      >
+                        {selectedAgent.kind === "main" ? "主 Agent" : "子 Agent"}
+                      </span>
+                    </h3>
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      {selectedAgent.kind === "main"
+                        ? "对话默认使用这个 Agent；人设 / 模型 / 工具 / Skill / MCP 保存后下一条对话生效"
+                        : "由主 Agent 通过 subagent 工具调用，可传 agentName 指定使用"}
+                    </p>
+                  </div>
+                  {selectedAgent.kind !== "main" && (
                     <button
-                      onClick={() => void remove(agent)}
-                      disabled={pendingDeleteId === agent.id}
-                      className="inline-flex items-center gap-1 text-red-500 hover:underline disabled:opacity-50"
+                      onClick={() => void remove(selectedAgent)}
+                      disabled={pendingDeleteId === selectedAgent.id}
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1 text-xs text-red-600 disabled:opacity-50"
                     >
-                      {pendingDeleteId === agent.id && <Spinner className="h-3 w-3" />}
-                      {pendingDeleteId === agent.id ? "删除中…" : "删除"}
+                      {pendingDeleteId === selectedAgent.id && <Spinner />}
+                      {pendingDeleteId === selectedAgent.id ? "删除中…" : "删除"}
                     </button>
                   )}
                 </div>
-              </li>
-            );
-          })}
-          {agents.length === 0 && (
-            <li className="text-xs text-slate-400">还没有 Agent 配置，刷新后应出现默认主 Agent</li>
-          )}
-        </ul>
 
-        {editingAgent ? (
-          <div className="mt-4 space-y-2 rounded-xl border border-dashed border-brand-200 p-3">
-            <p className="text-xs font-medium text-slate-600">
-              编辑{editingAgent.kind === "main" ? "主 Agent" : "子 Agent"}「{editingAgent.name}」
-              {editingAgent.kind === "main" && (
-                <span className="ml-2 font-normal text-slate-400">
-                  人设 / 模型 / 工具保存后，下一条对话开始生效
-                </span>
-              )}
-            </p>
-            <input
-              value={editName}
-              onChange={(event) => setEditName(event.target.value)}
-              placeholder="名称"
-              maxLength={64}
-              className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-            />
-            <ModelInput value={editModel} onChange={setEditModel} listKey="edit" />
-            <textarea
-              value={editPrompt}
-              onChange={(event) => setEditPrompt(event.target.value)}
-              placeholder="人设（系统提示词）：例如你是一名严谨的工程师，回答先给结论…"
-              rows={4}
-              className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-            />
-            <ToolPicker selected={editTools} onChange={setEditTools} />
-            <RefListPicker
-              title="已加载 Skill"
-              items={skillItems}
-              selected={editSkillIds}
-              onChange={setEditSkillIds}
-              emptyText="还没有配置 Skill，去「Skills」面板新建；新建后回到这里勾选加载。"
-            />
-            <RefListPicker
-              title="已加载 MCP"
-              items={mcpItems}
-              selected={editMcpIds}
-              onChange={setEditMcpIds}
-              emptyText="还没有配置 MCP Server，去「MCP」面板新建；新建后回到这里勾选加载。"
-            />
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => void saveEdit()}
-                disabled={
-                  !editName.trim() || editTools.length === 0 || !canSaveEditRefs || submitting
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs text-white disabled:opacity-50"
-              >
-                {submitting && <Spinner />}
-                {submitting ? "保存中…" : "保存设置"}
-              </button>
-              <button
-                onClick={cancelEdit}
-                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600"
-              >
-                取消编辑
-              </button>
-            </div>
+                <label className="block text-[11px] font-medium text-slate-500">名称</label>
+                <input
+                  value={editName}
+                  onChange={(event) => setEditName(event.target.value)}
+                  placeholder="名称"
+                  maxLength={64}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+                />
+                <label className="block text-[11px] font-medium text-slate-500">模型</label>
+                <ModelInput value={editModel} onChange={setEditModel} listKey="edit" />
+                <label className="block text-[11px] font-medium text-slate-500">
+                  人设（系统提示词）
+                </label>
+                <textarea
+                  value={editPrompt}
+                  onChange={(event) => setEditPrompt(event.target.value)}
+                  placeholder="例如：你是一名严谨的工程师，回答先给结论…"
+                  rows={4}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+                />
+                <ToolPicker selected={editTools} onChange={setEditTools} />
+                <RefListPicker
+                  title="已加载 Skill"
+                  items={skillItems}
+                  selected={editSkillIds}
+                  onChange={setEditSkillIds}
+                  emptyText="还没有配置 Skill，去「Skills」面板新建；新建后回到这里勾选加载。"
+                />
+                <RefListPicker
+                  title="已加载 MCP"
+                  items={mcpItems}
+                  selected={editMcpIds}
+                  onChange={setEditMcpIds}
+                  emptyText="还没有配置 MCP Server，去「MCP」面板新建；新建后回到这里勾选加载。"
+                />
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    onClick={() => void saveEdit()}
+                    disabled={
+                      !editName.trim() ||
+                      editTools.length === 0 ||
+                      !canSaveEditRefs ||
+                      submitting
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs text-white disabled:opacity-50"
+                  >
+                    {submitting && <Spinner />}
+                    {submitting ? "保存中…" : "保存设置"}
+                  </button>
+                  <button
+                    onClick={() => setSelectedId(selectedAgent.id)}
+                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600"
+                  >
+                    重置改动
+                  </button>
+                  <span className="text-[11px] text-slate-400">
+                    {toolSummary(selectedAgent)} · {refSummary(selectedAgent.skillIds.length, "Skill")} ·{" "}
+                    {refSummary(selectedAgent.mcpIds.length, "MCP")}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm text-slate-400">选择左侧 Agent 查看并编辑配置</p>
+            )}
           </div>
-        ) : (
-          <div className="mt-4 space-y-2 rounded-xl border border-dashed border-slate-200 p-3">
-            <p className="text-xs font-medium text-slate-600">新建子 Agent</p>
-            <input
-              value={newName}
-              onChange={(event) => setNewName(event.target.value)}
-              placeholder="子 Agent 名称"
-              maxLength={64}
-              className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-            />
-            <ModelInput value={newModel} onChange={setNewModel} listKey="new" />
-            <textarea
-              value={newPrompt}
-              onChange={(event) => setNewPrompt(event.target.value)}
-              placeholder="人设（系统提示词）"
-              rows={3}
-              className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-            />
-            <ToolPicker selected={newTools} onChange={setNewTools} />
-            <RefListPicker
-              title="已加载 Skill"
-              items={skillItems}
-              selected={newSkillIds}
-              onChange={setNewSkillIds}
-              emptyText="还没有配置 Skill，去「Skills」面板新建；新建后回到这里勾选加载。"
-            />
-            <RefListPicker
-              title="已加载 MCP"
-              items={mcpItems}
-              selected={newMcpIds}
-              onChange={setNewMcpIds}
-              emptyText="还没有配置 MCP Server，去「MCP」面板新建；新建后回到这里勾选加载。"
-            />
-            <button
-              onClick={() => void createAgent()}
-              disabled={!newName.trim() || newTools.length === 0 || !canSaveNewRefs || submitting}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs text-white disabled:opacity-50"
-            >
-              {submitting && <Spinner />}
-              {submitting ? "创建中…" : "新增子 Agent"}
-            </button>
-          </div>
-        )}
+        </div>
       </section>
     </div>
   );

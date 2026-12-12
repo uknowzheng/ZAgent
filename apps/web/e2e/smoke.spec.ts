@@ -123,9 +123,10 @@ test.describe("settings forms smoke", () => {
     await dialog.getByRole("button", { name: /MCP Server/ }).click();
     await expect(dialog.getByPlaceholder(/请求头 JSON/)).toBeVisible();
 
-    // Agent 设置：默认即 Agent 列表，模型输入与工具开关都在
+    // Agent 设置：左侧 Agent 列表 + 右侧配置；冒烟环境无后端时列表为空，点「+ 新建」进入表单
     await dialog.getByRole("button", { name: /Agent 设置/ }).click();
     await expect(dialog.getByText("Agent 列表")).toBeVisible();
+    await dialog.getByRole("button", { name: "+ 新建" }).click();
     await expect(dialog.getByPlaceholder(/模型（可选/)).toBeVisible();
     await expect(dialog.getByText(/启用工具（12\/12）/)).toBeVisible();
     await expect(dialog.getByRole("checkbox", { name: "读取文件" })).toBeChecked();

@@ -769,21 +769,6 @@ export function ChatWorkspace() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <div className="flex rounded-lg border border-slate-200 p-0.5 text-xs">
-              {(["plan", "execute"] as const).map((value) => (
-                <button
-                  key={value}
-                  onClick={() => void switchMode(value)}
-                  disabled={modeBusy}
-                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 disabled:opacity-60 ${
-                    mode === value ? "bg-brand-100 text-brand-700" : "text-slate-500"
-                  }`}
-                >
-                  {modeBusy && mode === value && <Spinner className="h-3 w-3" />}
-                  {value === "plan" ? "Plan" : "Execute"}
-                </button>
-              ))}
-            </div>
             {running && (
               <button
                 onClick={() => void abort()}
@@ -944,47 +929,83 @@ export function ChatWorkspace() {
               </div>
             )}
 
-            <div className="flex items-end gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center justify-center rounded-xl px-2 py-2 text-lg text-slate-400 hover:text-brand-600 disabled:opacity-60"
-                title={uploading ? "上传附件中…" : "添加附件"}
-                disabled={uploading}
-              >
-                {uploading ? <Spinner className="h-4 w-4 text-brand-600" /> : "＋"}
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                hidden
-                onChange={(event) => void onPickFiles(event.target.files)}
-              />
-              <textarea
-                rows={1}
-                value={input}
-                onChange={(event) => setInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey) {
-                    event.preventDefault();
-                    void send();
-                  }
-                }}
-                placeholder="输入消息，Shift + Enter 换行"
-                className="max-h-40 min-h-9 flex-1 resize-none px-2 py-1 text-sm outline-none"
-              />
-              <button
-                onClick={() => void send()}
-                disabled={running || uploading || (!input.trim() && attachments.length === 0)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-sm text-white disabled:opacity-50"
-              >
-                {(running || uploading) && <Spinner />}
-                {running ? "运行中" : uploading ? "上传中" : "发送"}
-              </button>
+            <div className="rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">
+              <div className="flex items-end gap-2">
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center justify-center rounded-xl px-2 py-2 text-lg text-slate-400 hover:text-brand-600 disabled:opacity-60"
+                  title={uploading ? "上传附件中…" : "添加附件"}
+                  disabled={uploading}
+                >
+                  {uploading ? <Spinner className="h-4 w-4 text-brand-600" /> : "＋"}
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  hidden
+                  onChange={(event) => void onPickFiles(event.target.files)}
+                />
+                <textarea
+                  rows={1}
+                  value={input}
+                  onChange={(event) => setInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      void send();
+                    }
+                  }}
+                  placeholder="输入消息，Shift + Enter 换行"
+                  className="max-h-40 min-h-9 flex-1 resize-none px-2 py-1 text-sm outline-none"
+                />
+                <button
+                  onClick={() => void send()}
+                  disabled={running || uploading || (!input.trim() && attachments.length === 0)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-sm text-white disabled:opacity-50"
+                >
+                  {(running || uploading) && <Spinner />}
+                  {running ? "运行中" : uploading ? "上传中" : "发送"}
+                </button>
+              </div>
+
+              {/* 模式选择：Plan（只读规划）/ Execute（可写执行），随消息一起提交 */}
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-1 pt-2">
+                <div className="flex items-center gap-2">
+                  <div
+                    role="group"
+                    aria-label="对话模式"
+                    className="flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px]"
+                  >
+                    {(["plan", "execute"] as const).map((value) => (
+                      <button
+                        key={value}
+                        onClick={() => void switchMode(value)}
+                        disabled={modeBusy}
+                        aria-pressed={mode === value}
+                        title={
+                          value === "plan"
+                            ? "只读规划：不写文件、不执行副作用工具"
+                            : "可写执行：允许写文件与调用副作用工具"
+                        }
+                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition disabled:opacity-60 ${
+                          mode === value
+                            ? "bg-white font-medium text-brand-700 shadow-sm"
+                            : "text-slate-500 hover:text-slate-700"
+                        }`}
+                      >
+                        {modeBusy && mode === value && <Spinner className="h-3 w-3" />}
+                        {value === "plan" ? "Plan · 规划" : "Execute · 执行"}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="hidden text-[11px] text-slate-400 sm:inline">
+                    {mode === "plan" ? "只读规划，不会修改文件" : "可写执行"}
+                  </span>
+                </div>
+                <span className="text-[11px] text-slate-400">图片 / PDF / Word 附件 · A2UI 交互</span>
+              </div>
             </div>
-            <p className="mt-2 text-center text-[11px] text-slate-400">
-              Plan / Execute 模式切换 · 图片 / PDF / Word 附件 · A2UI 交互
-            </p>
           </div>
         </footer>
       </main>
