@@ -62,7 +62,7 @@ function parseEnvJson(text: string): Record<string, string> | undefined {
 }
 
 /**
- * 模型登录：pi-ai 全部内置 Provider（左列表）与登录配置（右）。
+ * 模型管理：pi-ai 全部内置 Provider（左列表）与登录凭据配置（右）。
  * 登录方式：API Key（加密保存到工作区）/ 官方网页登录（OAuth：设备码或浏览器跳转，由 pi-ai 登录流驱动）。
  */
 export function ModelLoginPanel() {

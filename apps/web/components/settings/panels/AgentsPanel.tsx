@@ -251,7 +251,7 @@ export function AgentsPanel() {
   const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
-  /** 模型下拉 = 平台推荐三项 + 「模型登录」里已登录 Provider 的全部模型（规范引用 provider::model）。 */
+  /** 模型下拉 = 平台推荐三项 + 「模型管理」里已登录 Provider 的全部模型（规范引用 provider::model）。 */
   const [modelOptions, setModelOptions] = useState<ComboboxOption[]>(MODEL_OPTIONS);
 
   useEffect(() => {
@@ -608,7 +608,7 @@ export function AgentsPanel() {
                 <Field
                   label="模型"
                   htmlFor="agent-new-model"
-                  hint="列表来自「模型登录」已登录的 Provider（规范写法 provider::模型）；在下拉中选中只是改表单，点下方「新增子 Agent」保存后才会生效"
+                  hint="列表来自「模型管理」里已登录的 Provider（规范写法 provider::模型）；在下拉中选中只是改表单，点下方「新增子 Agent」保存后才会生效"
                 >
                   <ModelInput
                     id="agent-new-model"
@@ -693,7 +693,7 @@ export function AgentsPanel() {
                 <Field
                   label="模型"
                   htmlFor="agent-edit-model"
-                  hint="列表来自「模型登录」已登录的 Provider（规范写法 provider::模型）；在下拉中选中只是改表单，需点下方「保存设置」落库，下一条对话才生效"
+                  hint="列表来自「模型管理」里已登录的 Provider（规范写法 provider::模型）；在下拉中选中只是改表单，需点下方「保存设置」落库，下一条对话才生效"
                 >
                   <ModelInput
                     id="agent-edit-model"

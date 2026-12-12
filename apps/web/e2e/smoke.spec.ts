@@ -61,11 +61,11 @@ test.describe("settings dialog smoke", () => {
     await expect(page.getByRole("dialog", { name: "Agent 设置" })).toBeVisible();
   });
 
-  test("settings menu has 模型登录 section (pi-ai providers)", async ({ page }) => {
+  test("settings menu has 模型管理 section (pi-ai providers)", async ({ page }) => {
     await page.goto("/chat?settings=model-auth");
     const dialog = page.getByRole("dialog", { name: "Agent 设置" });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole("button", { name: /模型登录/ })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /模型管理/ })).toBeVisible();
     // 面板静态引导文案（目录加载失败/未登录时也应可见）
     await expect(dialog.getByText(/支持 pi-ai 内置 Provider 的全部模型/)).toBeVisible({ timeout: 30_000 });
   });

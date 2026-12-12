@@ -1,5 +1,5 @@
 /**
- * 模型登录（pi-ai Provider）的共享类型与纯函数：菜单、面板、Agent 模型下拉共用。
+ * 模型管理（pi-ai Provider）的共享类型与纯函数：菜单、面板、Agent 模型下拉共用。
  * Provider 列表与模型目录在服务端从 pi-ai 的 builtinProviders() 枚举（见 model-auth-server.ts）。
  */
 
