@@ -1,4 +1,5 @@
 import { createModels, type MutableModels, type Provider } from "@earendil-works/pi-ai/models";
+import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
@@ -18,6 +19,10 @@ import { createSkillExtension } from "./skills/executor.js";
 import { createSubagentExtension } from "./tools/subagent.js";
 import { todoExtension } from "./tools/todo.js";
 import { createUiExtension } from "./tools/ui.js";
+
+// Workers 打包后里 pi-ai 的变量动态 import 无法解析（import.meta.url 为 undefined），
+// OAuth 凭据派生（toAuth/refresh）会直接崩。静态注册全部 OAuth 流程让 lazyOAuth 走打包内模块。
+registerBunOAuthFlows();
 
 export function buildModels(env: Env, credentials?: CredentialStore): MutableModels {
   // pi-ai 的 provider 从 process.env 读取密钥；Workers 的 nodejs_compat 下 process.env 可写。

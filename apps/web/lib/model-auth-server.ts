@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import type {
@@ -23,6 +24,10 @@ import {
   type ModelLoginSessionSnapshot,
   type ModelProviderCatalogEntry,
 } from "./model-auth";
+
+// 静态注册 OAuth 流程：避免 pi-ai 用变量 specifier 动态 import（打包环境下 import.meta.url 不可靠），
+// 与 Agent Worker 侧一致；登录/刷新/toAuth 全部走打包内模块。
+registerBunOAuthFlows();
 
 /** 全部 pi-ai 内置 Provider（进程级缓存；目录是静态生成的，构造一次即可）。 */
 let cachedProviders: Provider[] | undefined;
