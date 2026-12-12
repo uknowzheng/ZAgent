@@ -249,6 +249,9 @@ export const api = {
     remove: (id: string) => request<{ ok: true }>(`/api/files/${id}`, { method: "DELETE" }),
     rename: (id: string, name: string) =>
       request<FileNode>(`/api/files/${id}`, { method: "PATCH", body: JSON.stringify({ name }) }),
+    /** 拖拽移动文件 / 文件夹到其它父目录（非空文件夹由服务端拒绝，前端友好提示）。 */
+    move: (id: string, parentId: string | null) =>
+      request<FileNode>(`/api/files/${id}`, { method: "PATCH", body: JSON.stringify({ parentId }) }),
     downloadUrl: (id: string) =>
       request<{ url: string; name: string; mime: string | null }>(`/api/files/${id}/download-url`),
   },

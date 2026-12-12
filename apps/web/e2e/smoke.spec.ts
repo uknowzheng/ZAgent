@@ -81,7 +81,7 @@ test.describe("workspace tree smoke", () => {
     await expect(page.getByRole("button", { name: "上传", exact: true })).toHaveCount(0);
 
     // 默认根目录常驻在文件树上，悬停出现新建入口
-    const rootRow = page.getByText("📁 根目录", { exact: true });
+    const rootRow = page.getByRole("treeitem", { name: /根目录/ }).first();
     await expect(rootRow).toBeVisible();
     await rootRow.hover();
 

@@ -59,6 +59,23 @@ export function ancestorFolderIds(indexes: TreeIndexes, folderId: string): strin
   return chain.reverse();
 }
 
+/**
+ * folderId 是否为 ancestorFolderId 本身或其后代（拖拽文件夹时防止拖进自身子树）。
+ * folderId 为 null（根目录）时返回 false。
+ */
+export function isWithinFolder(
+  indexes: TreeIndexes,
+  folderId: string | null,
+  ancestorFolderId: string,
+): boolean {
+  let current = folderId;
+  while (current) {
+    if (current === ancestorFolderId) return true;
+    current = indexes.folderById.get(current)?.parentId ?? null;
+  }
+  return false;
+}
+
 /** 指定文件夹从根到自身的完整路径（含自身）；根目录返回空数组。 */
 export function folderPath(indexes: TreeIndexes, folderId: string | null): FileNode[] {
   if (!folderId) return [];

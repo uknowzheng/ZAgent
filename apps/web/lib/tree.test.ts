@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FileNode, Session } from "@zagent/shared/types";
-import { ancestorFolderIds, buildTreeIndexes, buildWorkspaceTreeLayout, fileTreeKey, folderPath, folderTreeKey, placementForSessionDrop, sessionTreeKey, WORKSPACE_ROOT_KEY } from "./tree";
+import { ancestorFolderIds, buildTreeIndexes, buildWorkspaceTreeLayout, fileTreeKey, folderPath, folderTreeKey, isWithinFolder, placementForSessionDrop, sessionTreeKey, WORKSPACE_ROOT_KEY } from "./tree";
 
 function folder(id: string, parentId: string | null, name = id): FileNode {
   return {
@@ -35,6 +35,22 @@ function session(id: string, parentId: string | null, sortOrder = 1000): Session
     createdAt: "2026-01-01T00:00:00Z",
   };
 }
+
+describe("isWithinFolder", () => {
+  const indexes = buildTreeIndexes(
+    [folder("f1", null), folder("f2", "f1"), folder("f3", "f2"), folder("other", null)],
+    [],
+  );
+
+  it("is true for self and descendants, false elsewhere", () => {
+    expect(isWithinFolder(indexes, "f1", "f1")).toBe(true);
+    expect(isWithinFolder(indexes, "f3", "f1")).toBe(true);
+    expect(isWithinFolder(indexes, "f3", "f2")).toBe(true);
+    expect(isWithinFolder(indexes, "f1", "f2")).toBe(false);
+    expect(isWithinFolder(indexes, "other", "f1")).toBe(false);
+    expect(isWithinFolder(indexes, null, "f1")).toBe(false);
+  });
+});
 
 describe("buildTreeIndexes", () => {
   it("groups folders, files and sessions by parent (null = root)", () => {

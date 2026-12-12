@@ -502,6 +502,38 @@ export function ChatWorkspace() {
     }
   }
 
+  /** 拖拽移动文件 / 文件夹：复用 busyFileIds 显示行内转圈；服务端校验深度、重名与非空文件夹限制。 */
+  async function moveFile(node: FileNode, parentId: string | null) {
+    if (node.parentId === parentId || busyFileIds.has(node.id)) return;
+    addBusy(setBusyFileIds, node.id);
+    try {
+      const updated = await api.files.move(node.id, parentId);
+      setFiles((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      expandFolderChain(updated.parentId);
+      if (updated.type === "folder") {
+        setExpandedIds((prev) => {
+          const next = new Set(prev);
+          next.add(updated.id);
+          return next;
+        });
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "移动失败";
+      setNotice(
+        /non-empty folder/i.test(message)
+          ? "移动失败：非空文件夹暂不支持移动，请先移出里面的文件和文件夹，或新建文件夹后逐个移动。"
+          : /already exists|duplicate/i.test(message)
+            ? "移动失败：目标目录已经有同名文件或文件夹。"
+            : /max folder depth|max_depth/i.test(message)
+              ? "移动失败：不能超过 5 级文件夹深度。"
+              : `移动失败：${message}`,
+      );
+      await refreshFiles();
+    } finally {
+      removeBusy(setBusyFileIds, node.id);
+    }
+  }
+
   async function deleteSession(session: Session) {
     if (busySessionIds.has(session.id)) return;
     if (!window.confirm(`删除会话「${session.title}」？`)) return;
@@ -826,6 +858,7 @@ export function ChatWorkspace() {
             onSelectSession={selectSession}
             onDeleteSession={(session) => void deleteSession(session)}
             onMoveSession={(sessionId, input) => void moveSession(sessionId, input)}
+            onMoveFile={(node, parentId) => void moveFile(node, parentId)}
             onCreateFolder={openCreateFolder}
             onCreateSession={openCreateSession}
             onDownloadFile={(node) => void download(node)}

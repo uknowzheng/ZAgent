@@ -10,11 +10,22 @@ import {
   syncDataLoaderFeature,
 } from "@headless-tree/core";
 import { useTree } from "@headless-tree/react";
-import { ChevronDown, ChevronRight, X } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  Folder,
+  FolderOpen,
+  FolderRoot,
+  GripVertical,
+  MessageSquare,
+  X,
+} from "lucide-react";
 import {
   buildTreeIndexes,
   buildWorkspaceTreeLayout,
   folderTreeKey,
+  isWithinFolder,
   placementForSessionDrop,
   WORKSPACE_ROOT_KEY as ROOT_KEY,
   type WorkspaceTreeEntry,
@@ -38,6 +49,8 @@ interface WorkspaceTreeProps {
   onSelectSession: (session: Session) => void;
   onDeleteSession: (session: Session) => void;
   onMoveSession: (sessionId: string, input: SessionMoveInput) => void;
+  /** 拖拽移动文件 / 文件夹到指定父目录（null = 根目录）。 */
+  onMoveFile: (node: FileNode, parentId: string | null) => void;
   onCreateFolder: (parentId: string | null) => void;
   onCreateSession: (parentId: string | null) => void;
   onDownloadFile: (node: FileNode) => void;
@@ -56,8 +69,26 @@ interface WorkspaceTreeProps {
 type WorkspaceTreeItem = WorkspaceTreeEntry;
 
 /**
+ * 计算一次拖放最终所属的父文件夹：
+ * - 直接落在文件夹 / 根目录上：进入该文件夹（根 = null）；
+ * - 落在会话 / 文件行上（中部或上下边缘）：进入该行所在的文件夹；
+ * - 有序拖放落在文件夹的内部边界：进入该文件夹。
+ */
+function dropParentId(
+  data: WorkspaceTreeItem | undefined,
+  itemId: string,
+): string | null | undefined {
+  if (itemId === ROOT_KEY) return null;
+  if (!data) return undefined;
+  if (data.kind === "session") return data.session.parentId ?? null;
+  if (data.kind === "file") return data.node?.parentId ?? undefined;
+  if (data.kind === "folder") return data.id === ROOT_KEY ? null : data.id;
+  return undefined;
+}
+
+/**
  * 工作区目录树：基于 Headless Tree（WAI-ARIA 树 + 键盘导航 + 拖拽排序）。
- * 根目录是虚拟节点，常驻显示在树顶部；会话可拖到文件夹 / 根目录或另一会话上下方移动排序。
+ * 根目录是虚拟节点，常驻显示在树顶部；会话、文件和空文件夹可拖到文件夹 / 根目录移动，会话还可拖到另一会话上下方排序。
  */
 export function WorkspaceTree(props: WorkspaceTreeProps) {
   const {
@@ -69,6 +100,7 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
     onSelectSession,
     onDeleteSession,
     onMoveSession,
+    onMoveFile,
     onCreateFolder,
     onCreateSession,
     onDownloadFile,
@@ -102,24 +134,45 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
     indent: 14,
     canReorder: true,
     canDrag: (items) =>
-      items.length > 0 && items.every((item) => item.getItemData()?.kind === "session"),
+      items.length > 0 &&
+      items.every((item) => {
+        if (item.getId() === ROOT_KEY) return false;
+        const kind = item.getItemData()?.kind;
+        return kind === "session" || kind === "file" || kind === "folder";
+      }),
     canDrop: (items, target) => {
-      if (!items.every((item) => item.getItemData()?.kind === "session")) return false;
-      // 文件夹 / 根目录用于移动，会话行用于插到该会话前后。
-      return target.item.isFolder() || target.item.getItemData()?.kind === "session";
+      if (items.length !== 1) return false;
+      const dragged = items[0]?.getItemData();
+      if (!dragged) return false;
+      if (target.item.getId() === items[0]?.getId()) return false;
+      const parentId = dropParentId(target.item.getItemData(), target.item.getId());
+      if (parentId === undefined) return false;
+      // 文件夹不能拖进自身或其后代目录。
+      if (dragged.kind === "folder" && isWithinFolder(indexes, parentId, dragged.id)) return false;
+      return true;
     },
     onDrop: (items, target) => {
       const dragged = items[0]?.getItemData();
-      if (dragged?.kind !== "session") return;
+      if (!dragged || dragged.id === ROOT_KEY) return;
 
       const targetData = target.item.getItemData();
-      const isRoot = target.item.getId() === ROOT_KEY;
+      const ordered = isOrderedDragTarget(target);
+      const parentId = dropParentId(targetData, target.item.getId());
+      if (parentId === undefined) return;
+
+      // 文件 / 文件夹：只改变父目录。文件夹的深度、重名和“非空暂不支持”由服务端校验。
+      if (dragged.kind === "file" || dragged.kind === "folder") {
+        const node = dragged.node;
+        if (!node || node.parentId === parentId) return;
+        onMoveFile(node, parentId);
+        return;
+      }
+
       const draggedId = dragged.session.id;
 
       // 直接落在会话行中部：移动到该会话之后（可跨文件夹移动）。
-      if (!isOrderedDragTarget(target) && targetData?.kind === "session" && targetData.session) {
+      if (!ordered && targetData?.kind === "session") {
         if (targetData.session.id === draggedId) return;
-        const parentId = targetData.session.parentId ?? null;
         const neighbors = indexes.sessionsByParent.get(parentId) ?? [];
         const placement = placementForSessionDrop(
           neighbors,
@@ -131,17 +184,26 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
         return;
       }
 
-      if (!isRoot && targetData?.kind !== "folder") return;
-      const parentId = isRoot ? null : (targetData?.id ?? null);
-
-      if (!isOrderedDragTarget(target)) {
+      // 直接落在文件夹、根目录或文件行中部：进入对应父目录（追加到该目录的会话末尾）。
+      if (!ordered) {
         onMoveSession(draggedId, { parentId });
         return;
       }
 
+      // 上下边缘的精确插入点：文件夹目标用 childIndex，叶子目标用其在兄弟列表中的位置换算。
+      const parentKey = parentId ? folderTreeKey(parentId) : ROOT_KEY;
+      const siblingKeys = childrenById.get(parentKey) ?? [];
+      let insertAt: number;
+      if (target.item.getId() === ROOT_KEY || targetData?.kind === "folder") {
+        insertAt = target.childIndex ?? siblingKeys.length;
+      } else {
+        const targetIndex = siblingKeys.indexOf(target.item.getId());
+        if (targetIndex < 0) return;
+        insertAt = target.item.isDragTargetAbove() ? targetIndex : targetIndex + 1;
+      }
+      insertAt = Math.max(0, Math.min(insertAt, siblingKeys.length));
+
       // 平铺子节点里找到插入点前后的最近会话，换算成 beforeId / afterId。
-      const siblingKeys = childrenById.get(target.item.getId()) ?? [];
-      const insertAt = Math.max(0, Math.min(target.childIndex ?? siblingKeys.length, siblingKeys.length));
       let beforeId: string | undefined;
       let afterId: string | undefined;
       for (let i = insertAt; i < siblingKeys.length; i += 1) {
@@ -215,8 +277,12 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
   }, [expandedIds, indexes, dataById]);
 
   const items = tree.getItems().filter((item) => item.getId() !== ROOT_KEY);
+  const rootItem = tree.getItemInstance(ROOT_KEY);
   const dragTargetId = tree.getDragTarget()?.item.getId() ?? null;
-  const dragging = Boolean(tree.getState().dnd?.draggedItems?.length);
+  const draggedIds = new Set(
+    tree.getState().dnd?.draggedItems?.map((item) => item.getId()) ?? [],
+  );
+  const dragging = draggedIds.size > 0;
   const rootActive = dragTargetId === ROOT_KEY;
 
   function toggleFolder(item: ItemInstance<WorkspaceTreeItem>, folderId: string) {
@@ -230,26 +296,32 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
       {...tree.getContainerProps("工作区目录")}
       className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-3"
     >
-      {/* 虚拟根目录：常驻节点，新建入口只在这里和文件夹行上出现 */}
+      {/* 虚拟根目录：常驻的真实树节点，键盘导航与拖放落点都会经过它；新建入口只在节点悬停时出现 */}
       <div
+        {...rootItem.getProps()}
         className={cn(
-          "group flex items-center gap-1 rounded-md px-1.5 py-1 text-sm transition",
+          "group flex items-center gap-1 rounded-md px-1.5 py-1 text-sm outline-none transition",
+          "focus-visible:ring-2 focus-visible:ring-ring/60",
           rootActive
             ? "bg-brand-100 ring-1 ring-brand-400"
             : "hover:bg-white",
         )}
         title="根目录"
       >
-        <span className="w-4 shrink-0 text-[10px] text-slate-400">▾</span>
+        <ChevronDown className="size-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+        <FolderRoot className="size-4 shrink-0 text-brand-600" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate text-left font-medium text-slate-700">
-          📁 根目录
+          根目录
         </span>
         <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex">
           <Button
             variant="ghost"
             size="xs"
             className="h-6 px-1.5 text-[11px] text-brand-600"
-            onClick={() => onCreateSession(null)}
+            onClick={(event) => {
+              event.stopPropagation();
+              onCreateSession(null);
+            }}
             title="在根目录新建会话"
           >
             +会话
@@ -258,7 +330,10 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
             variant="ghost"
             size="xs"
             className="h-6 px-1.5 text-[11px] text-brand-600"
-            onClick={() => onCreateFolder(null)}
+            onClick={(event) => {
+              event.stopPropagation();
+              onCreateFolder(null);
+            }}
             title="在根目录新建文件夹"
           >
             +夹
@@ -280,26 +355,24 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
           const depth = item.getItemMeta().level;
           const indent = { paddingLeft: `${depth * 14 + 6}px` };
           const isDropTarget = dragTargetId === item.getId();
-          const above = item.isDragTargetAbove();
-          const below = item.isDragTargetBelow();
+          const isDragged = draggedIds.has(item.getId());
 
           if (data.kind === "folder" && data.node) {
             const folder = data.node;
             const expanded = item.isExpanded();
             return (
               <div key={item.getId()} className="relative">
-                {above && <div className="absolute inset-x-1 top-0 h-0.5 rounded bg-brand-500" />}
                 <div
                   {...item.getProps()}
                   style={indent}
                   className={cn(
-                    "group flex items-center gap-1 rounded-md py-1 pr-1.5 text-sm outline-none transition",
+                    "group flex cursor-grab items-center gap-1 rounded-md py-1 pr-1.5 text-sm outline-none transition active:cursor-grabbing",
                     "focus-visible:ring-2 focus-visible:ring-ring/60",
-                    isDropTarget
-                      ? "bg-brand-100 ring-1 ring-brand-400"
-                      : "hover:bg-white",
+                    isDropTarget && "bg-brand-100 ring-1 ring-brand-400",
+                    !isDropTarget && "hover:bg-white",
+                    isDragged && "opacity-45",
                   )}
-                  title={folder.name}
+                  title={`${folder.name}（拖到文件夹或根目录移动）`}
                 >
                   <Button
                     variant="ghost"
@@ -317,8 +390,20 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
                       <ChevronRight className="size-3" />
                     )}
                   </Button>
+                  <GripVertical
+                    className="size-3.5 shrink-0 text-slate-300 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100"
+                    aria-hidden="true"
+                  />
+                  {expanded ? (
+                    <FolderOpen
+                      className="size-4 shrink-0 text-brand-600"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Folder className="size-4 shrink-0 text-slate-500" aria-hidden="true" />
+                  )}
                   <span className="min-w-0 flex-1 truncate text-left text-slate-700">
-                    📁 {folder.name}
+                    {folder.name}
                   </span>
                   <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex">
                     <Button
@@ -364,9 +449,6 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
                     )}
                   </span>
                 </div>
-                {below && (
-                  <div className="absolute inset-x-1 bottom-0 h-0.5 rounded bg-brand-500" />
-                )}
               </div>
             );
           }
@@ -377,7 +459,6 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
             const busy = movingSessionId === session.id || busySessionIds?.has(session.id);
             return (
               <div key={item.getId()} className="relative">
-                {above && <div className="absolute inset-x-1 top-0 h-0.5 rounded bg-brand-500" />}
                 <div
                   {...item.getProps()}
                   aria-current={isActive ? "true" : undefined}
@@ -386,6 +467,7 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
                     "group flex cursor-grab items-center gap-1 rounded-md py-1 pr-1.5 text-sm outline-none transition active:cursor-grabbing",
                     "focus-visible:ring-2 focus-visible:ring-ring/60",
                     isDropTarget && "ring-1 ring-brand-300",
+                    isDragged && "opacity-45",
                     isActive
                       ? "bg-white font-medium text-slate-800 shadow-sm"
                       : "text-slate-600 hover:bg-white",
@@ -393,9 +475,23 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
                   title="拖拽可移动到文件夹或调整顺序"
                 >
                   {busy ? (
-                    <Spinner className="h-3 w-3 shrink-0 text-brand-600" />
+                    <span className="flex w-4 shrink-0 justify-center">
+                      <Spinner className="h-3 w-3 shrink-0 text-brand-600" />
+                    </span>
                   ) : (
-                    <span className="w-3 shrink-0 text-xs">💬</span>
+                    <>
+                      <GripVertical
+                        className="size-3.5 shrink-0 text-slate-300 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100"
+                        aria-hidden="true"
+                      />
+                      <MessageSquare
+                        className={cn(
+                          "size-4 shrink-0",
+                          isActive ? "text-brand-600" : "text-slate-400",
+                        )}
+                        aria-hidden="true"
+                      />
+                    </>
                   )}
                   <span className="min-w-0 flex-1 truncate text-left">{session.title}</span>
                   {session.mode === "plan" && (
@@ -421,9 +517,6 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
                     </Button>
                   )}
                 </div>
-                {below && (
-                  <div className="absolute inset-x-1 bottom-0 h-0.5 rounded bg-brand-500" />
-                )}
               </div>
             );
           }
@@ -432,21 +525,29 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
             const file = data.node;
             return (
               <div key={item.getId()} className="relative">
-                {above && <div className="absolute inset-x-1 top-0 h-0.5 rounded bg-brand-500" />}
                 <div
                   {...item.getProps()}
                   style={indent}
                   className={cn(
-                    "group flex items-center gap-1 rounded-md py-1 pr-1.5 text-sm outline-none transition hover:bg-white",
+                    "group flex cursor-grab items-center gap-1 rounded-md py-1 pr-1.5 text-sm outline-none transition hover:bg-white active:cursor-grabbing",
                     "focus-visible:ring-2 focus-visible:ring-ring/60",
                     isDropTarget && "ring-1 ring-brand-300",
+                    isDragged && "opacity-45",
                   )}
-                  title={`${file.name}（点击下载）`}
+                  title={`${file.name}（点击下载，或拖到文件夹 / 根目录移动）`}
                 >
                   {busyFileIds?.has(file.id) ? (
-                    <Spinner className="h-3 w-3 shrink-0 text-brand-600" />
+                    <span className="flex w-4 shrink-0 justify-center">
+                      <Spinner className="h-3 w-3 shrink-0 text-brand-600" />
+                    </span>
                   ) : (
-                    <span className="w-3 shrink-0 text-xs">📄</span>
+                    <>
+                      <GripVertical
+                        className="size-3.5 shrink-0 text-slate-300 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100"
+                        aria-hidden="true"
+                      />
+                      <FileText className="size-4 shrink-0 text-slate-400" aria-hidden="true" />
+                    </>
                   )}
                   <span className="min-w-0 flex-1 truncate text-left text-slate-600">
                     {file.name}
@@ -469,9 +570,6 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
                     </Button>
                   )}
                 </div>
-                {below && (
-                  <div className="absolute inset-x-1 bottom-0 h-0.5 rounded bg-brand-500" />
-                )}
               </div>
             );
           }
@@ -482,13 +580,13 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
 
       {!loading && items.length === 0 && (
         <p className="px-2 py-1 text-[11px] text-slate-400">
-          空目录 · 把会话拖到这里，或新建
+          空目录 · 把会话或文件拖到根目录，或新建
         </p>
       )}
 
       {dragging && (
         <p className="px-2 pt-1 text-[11px] text-slate-400">
-          拖到文件夹、会话上下方或根目录即可移动 / 排序
+          拖到文件夹、根目录或会话上下方即可移动 / 排序（非空文件夹暂不支持移动）
         </p>
       )}
 
