@@ -503,7 +503,14 @@ export function startModelOAuthLogin(
     .catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       session.status = session.controller.signal.aborted ? "cancelled" : "error";
-      session.error = session.status === "error" ? message : undefined;
+      if (session.status === "error") {
+        // pi-ai 会把落库失败包装成 "Credential store modify failed for x: …"；缺表时给出可操作的中文指引
+        session.error = /凭据表尚未创建|model_credentials|Could not find the table/.test(message)
+          ? "登录已完成，但在保存凭据时失败：凭据表尚未创建。请先在 Supabase Dashboard → SQL Editor 执行 supabase/migrations/0002_model_credentials.sql 建表，然后重新登录一次（本次授权不能复用）。"
+          : message;
+      } else {
+        session.error = undefined;
+      }
       session.prompt = null;
     });
 
