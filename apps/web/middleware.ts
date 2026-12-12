@@ -30,6 +30,9 @@ export async function middleware(request: NextRequest) {
 
   const isAuthRoute = path.startsWith("/login") || path.startsWith("/register");
 
+  // 首页对所有人开放：已登录由首页自己跳转 /chat，未登录展示介绍页。
+  if (path === "/") return response;
+
   if (!user && !isAuthRoute) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
