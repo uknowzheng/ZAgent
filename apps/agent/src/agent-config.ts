@@ -1,4 +1,4 @@
-import { AGENT_TOOL_NAMES, resolveAgentToolNames } from "@zagent/shared/tools";
+import { AGENT_TOOL_NAMES, normalizeLegacyToolName, resolveAgentToolNames } from "@zagent/shared/tools";
 import type { SkillManifest } from "@zagent/shared/skill";
 import type { Env } from "./env.js";
 import type { ConnectorProviderId } from "./connector-connections.js";
@@ -170,8 +170,9 @@ export function isToolAllowedByMainAgent(
   allowed: string[] | undefined,
 ): boolean {
   if (!allowed || allowed.length === 0) return true;
-  if (!AGENT_TOOL_NAMES.includes(toolName)) return true;
-  return allowed.includes(toolName);
+  const normalized = normalizeLegacyToolName(toolName);
+  if (!AGENT_TOOL_NAMES.includes(normalized)) return true;
+  return allowed.includes(normalized);
 }
 
 // ---------------- 已加载 Skills / MCP（按 Agent 配置的 id 名单收窄） ----------------
@@ -343,8 +344,8 @@ export interface LoadedCapabilitiesOptions {
 }
 
 const CONNECTOR_PROVIDER_CAPABILITY_LINES: Record<ConnectorProviderId, string> = {
-  github: "- GitHub — use `connector.github.*` tools (account, repositories, issues).",
-  feishu: "- 飞书 — use `connector.feishu.*` tools (account, Drive files, docx documents).",
+  github: "- GitHub — use `github.*` tools (account, repositories, issues).",
+  feishu: "- 飞书 — use `feishu.*` tools (account, Drive files, docx documents).",
 };
 
 /**

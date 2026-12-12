@@ -250,9 +250,9 @@ describe("buildLoadedCapabilitiesSection", () => {
     });
     expect(section).toContain("Connected third-party accounts");
     expect(section).toContain("GitHub");
-    expect(section).toContain("connector.github.*");
+    expect(section).toContain("github.*");
     expect(section).toContain("飞书");
-    expect(section).toContain("connector.feishu.*");
+    expect(section).toContain("feishu.*");
     expect(section).toContain("重新粘贴 Token");
 
     const off = buildLoadedCapabilitiesSection({

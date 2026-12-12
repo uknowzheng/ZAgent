@@ -79,7 +79,7 @@ export function createConnectorsExtension(env: Env, runtime: AgentRuntimeContext
   // ---------------- GitHub ----------------
 
   const githubMe = defineTool({
-    name: "connector.github.me",
+    name: "github.me",
     description:
       "Show the connected GitHub account (login, name, email). Uses the user's saved GitHub Token; fails with re-paste guidance if not configured.",
     parameters: { type: "object", properties: {} },
@@ -105,13 +105,13 @@ export function createConnectorsExtension(env: Env, runtime: AgentRuntimeContext
           .join("\n");
         return textResult(text, details);
       } catch (error) {
-        return errorResult(error instanceof Error ? error.message : "connector.github.me failed");
+        return errorResult(error instanceof Error ? error.message : "github.me failed");
       }
     },
   });
 
   const githubListRepos = defineTool({
-    name: "connector.github.list_repos",
+    name: "github.list_repos",
     description: "List repositories accessible to the connected GitHub account, most recently updated first.",
     parameters: {
       type: "object",
@@ -151,13 +151,13 @@ export function createConnectorsExtension(env: Env, runtime: AgentRuntimeContext
         );
         return textResult(lines.join("\n") || "(no repositories)", { repos: details });
       } catch (error) {
-        return errorResult(error instanceof Error ? error.message : "connector.github.list_repos failed");
+        return errorResult(error instanceof Error ? error.message : "github.list_repos failed");
       }
     },
   });
 
   const githubGetRepo = defineTool({
-    name: "connector.github.get_repo",
+    name: "github.get_repo",
     description: "Read details of one GitHub repository given as \"owner/repo\".",
     parameters: {
       type: "object",
@@ -195,13 +195,13 @@ export function createConnectorsExtension(env: Env, runtime: AgentRuntimeContext
           details,
         );
       } catch (error) {
-        return errorResult(error instanceof Error ? error.message : "connector.github.get_repo failed");
+        return errorResult(error instanceof Error ? error.message : "github.get_repo failed");
       }
     },
   });
 
   const githubListIssues = defineTool({
-    name: "connector.github.list_issues",
+    name: "github.list_issues",
     description: "List issues (and pull requests) of a GitHub repository given as \"owner/repo\".",
     parameters: {
       type: "object",
@@ -244,7 +244,7 @@ export function createConnectorsExtension(env: Env, runtime: AgentRuntimeContext
         );
         return textResult(lines.join("\n") || "(no issues)", { issues: details });
       } catch (error) {
-        return errorResult(error instanceof Error ? error.message : "connector.github.list_issues failed");
+        return errorResult(error instanceof Error ? error.message : "github.list_issues failed");
       }
     },
   });
@@ -252,7 +252,7 @@ export function createConnectorsExtension(env: Env, runtime: AgentRuntimeContext
   // ---------------- 飞书 ----------------
 
   const feishuMe = defineTool({
-    name: "connector.feishu.me",
+    name: "feishu.me",
     description:
       "Show the connected Feishu account (name, email, open id). Uses the user's saved Feishu Token; fails with re-paste guidance if not configured.",
     parameters: { type: "object", properties: {} },
@@ -276,15 +276,15 @@ export function createConnectorsExtension(env: Env, runtime: AgentRuntimeContext
           .join("\n");
         return textResult(text, details);
       } catch (error) {
-        return errorResult(error instanceof Error ? error.message : "connector.feishu.me failed");
+        return errorResult(error instanceof Error ? error.message : "feishu.me failed");
       }
     },
   });
 
   const feishuListDriveFiles = defineTool({
-    name: "connector.feishu.list_drive_files",
+    name: "feishu.list_drive_files",
     description:
-      "List files in the connected Feishu user's Drive root folder, or in a folder given by folderToken. Returns document tokens that connector.feishu.get_document can read.",
+      "List files in the connected Feishu user's Drive root folder, or in a folder given by folderToken. Returns document tokens that feishu.get_document can read.",
     parameters: {
       type: "object",
       properties: {
@@ -314,15 +314,15 @@ export function createConnectorsExtension(env: Env, runtime: AgentRuntimeContext
         );
         return textResult(lines.join("\n") || "(empty folder)", { files: details });
       } catch (error) {
-        return errorResult(error instanceof Error ? error.message : "connector.feishu.list_drive_files failed");
+        return errorResult(error instanceof Error ? error.message : "feishu.list_drive_files failed");
       }
     },
   });
 
   const feishuGetDocument = defineTool({
-    name: "connector.feishu.get_document",
+    name: "feishu.get_document",
     description:
-      "Read a Feishu docx document's plain text by documentId (the token from connector.feishu.list_drive_files). Long documents are truncated.",
+      "Read a Feishu docx document's plain text by documentId (the token from feishu.list_drive_files). Long documents are truncated.",
     parameters: {
       type: "object",
       properties: {
@@ -346,7 +346,7 @@ export function createConnectorsExtension(env: Env, runtime: AgentRuntimeContext
         const text = truncateText(content);
         return textResult(text, { documentId, truncated: text.length < content.length });
       } catch (error) {
-        return errorResult(error instanceof Error ? error.message : "connector.feishu.get_document failed");
+        return errorResult(error instanceof Error ? error.message : "feishu.get_document failed");
       }
     },
   });

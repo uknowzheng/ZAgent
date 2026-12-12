@@ -108,7 +108,7 @@ export function createSubagentExtension(env: Env, runtime: AgentRuntimeContext) 
             targetRuntime.toolNames.includes("mcp.list") ||
             targetRuntime.toolNames.includes("mcp.call"),
           includeSubAgents: false,
-          includeConnectors: targetRuntime.toolNames.some((name) => name.startsWith("connector.")),
+          includeConnectors: targetRuntime.toolNames.some((name) => name.startsWith("github.") || name.startsWith("feishu.")),
         });
         targetInstructions = section
           ? `${targetRuntime.instructions}\n\n${section}`

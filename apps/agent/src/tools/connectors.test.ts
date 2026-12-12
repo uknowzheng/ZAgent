@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AGENT_TOOL_NAMES } from "@zagent/shared/tools";
+import { AGENT_TOOL_NAMES, resolveAgentToolNames } from "@zagent/shared/tools";
 import type { Env } from "../env.js";
 import { clampPageSize, createConnectorsExtension, parseRepoFullName, truncateText } from "./connectors.js";
 
@@ -28,11 +28,23 @@ describe("clampPageSize", () => {
 });
 
 describe("createConnectorsExtension", () => {
-  it("registers exactly the connector.* tools in the shared catalog", () => {
+  it("registers exactly the github.*/feishu.* tools in the shared catalog", () => {
     const env = { TOKEN_ENC_KEY: "test" } as Env;
     const extension = createConnectorsExtension(env, { workspaceId: "ws-1" });
     const names = (extension.tools ?? []).map((tool) => tool.name);
-    expect(names).toEqual(AGENT_TOOL_NAMES.filter((name) => name.startsWith("connector.")));
+    expect(names).toEqual(AGENT_TOOL_NAMES.filter((name) => name.startsWith("github.") || name.startsWith("feishu.")));
+  });
+
+  it("maps legacy connector.* tool names to the one-dot names (OpenRouter rejects multi-dot names)", () => {
+    expect(resolveAgentToolNames(["connector.github.me", "connector.feishu.get_document", "todo.update"])).toEqual([
+      "todo.update",
+      "github.me",
+      "feishu.get_document",
+    ]);
+    // 每个目录工具名最多一个点（OpenRouter 工具名约束）
+    for (const name of AGENT_TOOL_NAMES) {
+      expect(name.split(".").length).toBeLessThanOrEqual(2);
+    }
   });
 });
 

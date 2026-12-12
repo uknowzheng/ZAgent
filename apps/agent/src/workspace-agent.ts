@@ -344,7 +344,7 @@ export class WorkspaceAgent implements DurableObject {
       // 按该 Agent 的 skill_ids / mcp_ids 加载 Skills 与 MCP（空名单 = 全部已启用；
       // 无配置行时为 undefined = 不设范围）。清单同时喂给运行时的范围校验与本轮人设尾注，
       // 模型开局就知道自己能用哪些 Skill / MCP / 子 Agent。
-      const hasConnectorTools = mainRuntime.toolNames.some((name) => name.startsWith("connector."));
+      const hasConnectorTools = mainRuntime.toolNames.some((name) => name.startsWith("github.") || name.startsWith("feishu."));
       const [loadedSkills, loadedMcpServers, subAgentNames, connectedProviders] = await Promise.all([
         loadAgentSkills(
           this.env,
