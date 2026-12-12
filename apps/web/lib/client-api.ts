@@ -54,29 +54,26 @@ export const api = {
       "/api/agent-token",
     ),
 
-  oauth: {
+  connectors: {
     list: () =>
       request<{
         items: Array<{
           provider: "github" | "feishu";
-          /** token = 手动粘贴的 Token；oauth = 官方授权（新窗口）换到的凭据。 */
-          source: "token" | "oauth";
           keyHint: string | null;
           scopes: string[];
           expiresAt: string | null;
           status: string;
           updatedAt: string;
         }>;
-      }>("/api/oauth"),
+      }>("/api/connectors"),
     /** 手动 Token 配置：服务端先向服务商验一次（GitHub /user、飞书云盘列表），通过才加密保存。 */
     saveToken: (provider: "github" | "feishu", token: string) =>
       request<{ ok: true; provider: "github" | "feishu"; keyHint: string; accountLabel: string | null }>(
-        `/api/oauth/${provider}/token`,
+        `/api/connectors/${provider}/token`,
         { method: "POST", body: JSON.stringify({ token }) },
       ),
     disconnect: (provider: "github" | "feishu") =>
-      request<{ ok: true }>(`/api/oauth/${provider}`, { method: "DELETE" }),
-    startUrl: (provider: "github" | "feishu") => `/api/oauth/${provider}/start`,
+      request<{ ok: true }>(`/api/connectors/${provider}`, { method: "DELETE" }),
   },
 
   modelAuth: {

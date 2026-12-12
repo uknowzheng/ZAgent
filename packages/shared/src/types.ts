@@ -2,8 +2,8 @@ export type SessionMode = "plan" | "execute";
 export type AgentKind = "main" | "sub";
 export type FileKind = "file" | "folder";
 export type McpTransport = "http" | "sse";
-export type OAuthProvider = "github" | "feishu";
-export type OAuthStatus = "active" | "expired" | "revoked";
+export type ConnectorProvider = "github" | "feishu";
+export type ConnectorStatus = "active" | "expired" | "revoked";
 export type MemberRole = "user" | "dev";
 
 export interface Profile {

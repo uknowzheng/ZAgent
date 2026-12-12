@@ -11,7 +11,7 @@ describe("settings sections", () => {
     expect(SETTINGS_SECTIONS.map((s) => s.id)).toEqual([
       "account",
       "workspace",
-      "oauth",
+      "connectors",
       "model-auth",
       "skills",
       "mcp",
@@ -27,7 +27,7 @@ describe("settings sections", () => {
 
   it("validates section ids from URL params", () => {
     expect(isSettingsSectionId("skills")).toBe(true);
-    expect(isSettingsSectionId("oauth")).toBe(true);
+    expect(isSettingsSectionId("connectors")).toBe(true);
     expect(isSettingsSectionId("nope")).toBe(false);
     expect(isSettingsSectionId(null)).toBe(false);
     expect(isSettingsSectionId(undefined)).toBe(false);

@@ -58,7 +58,7 @@ describe("decryptSecret (agent side)", () => {
     await expect(decryptSecret(envWithKey(otherKey), payload)).rejects.toThrow();
   });
 
-  it("encryptSecret output decrypts back (OAuth refresh write path)", async () => {
+  it("encryptSecret output decrypts back", async () => {
     const credential = JSON.stringify({ type: "oauth", access: "a", refresh: "r", expires: 1 });
     const payload = await encryptSecret(envWithKey(KEY_B64), credential);
     await expect(decryptSecret(envWithKey(KEY_B64), payload)).resolves.toBe(credential);

@@ -1,7 +1,7 @@
 import { AGENT_TOOL_NAMES, resolveAgentToolNames } from "@zagent/shared/tools";
 import type { SkillManifest } from "@zagent/shared/skill";
 import type { Env } from "./env.js";
-import type { OAuthProviderId } from "./oauth-connections.js";
+import type { ConnectorProviderId } from "./connector-connections.js";
 import { q, sbGet } from "./supabase.js";
 
 /**
@@ -334,15 +334,15 @@ export interface LoadedCapabilitiesOptions {
   skills?: LoadedSkillRef[];
   mcpServers?: LoadedMcpServerRef[];
   subAgentNames?: string[];
-  /** 当前工作区已授权连接的第三方账号（调用方已按工具开关过滤好）。 */
-  connectedOAuthProviders?: OAuthProviderId[];
+  /** 当前工作区已配置 Token 的第三方账号（调用方已按工具开关过滤好）。 */
+  connectedProviders?: ConnectorProviderId[];
   includeSkills: boolean;
   includeMcp: boolean;
   includeSubAgents: boolean;
   includeConnectors?: boolean;
 }
 
-const OAUTH_PROVIDER_CAPABILITY_LINES: Record<OAuthProviderId, string> = {
+const CONNECTOR_PROVIDER_CAPABILITY_LINES: Record<ConnectorProviderId, string> = {
   github: "- GitHub — use `connector.github.*` tools (account, repositories, issues).",
   feishu: "- 飞书 — use `connector.feishu.*` tools (account, Drive files, docx documents).",
 };
@@ -378,12 +378,12 @@ export function buildLoadedCapabilitiesSection(options: LoadedCapabilitiesOption
     );
   }
 
-  if (options.includeConnectors && options.connectedOAuthProviders && options.connectedOAuthProviders.length > 0) {
-    const lines = options.connectedOAuthProviders.map(
-      (provider) => OAUTH_PROVIDER_CAPABILITY_LINES[provider] ?? `- ${provider}`,
+  if (options.includeConnectors && options.connectedProviders && options.connectedProviders.length > 0) {
+    const lines = options.connectedProviders.map(
+      (provider) => CONNECTOR_PROVIDER_CAPABILITY_LINES[provider] ?? `- ${provider}`,
     );
     blocks.push(
-      `### Connected third-party accounts\n${lines.join("\n")}\nTheir saved Token / authorization is available; call these Connector tools directly when the task needs them. If a Connector tool reports the credential expired, tell the user to 重新粘贴 Token 或重新连接 in Settings → 第三方授权.`,
+      `### Connected third-party accounts\n${lines.join("\n")}\nTheir saved Token is available; call these Connector tools directly when the task needs them. If a Connector tool reports the credential expired, tell the user to 重新粘贴 Token in Settings → 第三方 Token.`,
     );
   }
 

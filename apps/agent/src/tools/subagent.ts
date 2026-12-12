@@ -98,7 +98,7 @@ export function createSubagentExtension(env: Env, runtime: AgentRuntimeContext) 
           mcpServers,
           // 子 Agent 清单避免递归自我引用；子会话内再次调用 subagent 仍走工具本身
           subAgentNames: [],
-          connectedOAuthProviders: (runtime.connectedOAuthProviders ?? []).filter((provider) =>
+          connectedProviders: (runtime.connectedProviders ?? []).filter((provider) =>
             targetRuntime!.toolNames.some((name) => name.startsWith(`connector.${provider}.`)),
           ),
           includeSkills:

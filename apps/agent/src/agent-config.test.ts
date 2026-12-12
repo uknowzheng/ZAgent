@@ -242,7 +242,7 @@ describe("buildLoadedCapabilitiesSection", () => {
 
   it("lists connected GitHub/Feishu accounts only when connector tools are on", () => {
     const section = buildLoadedCapabilitiesSection({
-      connectedOAuthProviders: ["github", "feishu"],
+      connectedProviders: ["github", "feishu"],
       includeSkills: false,
       includeMcp: false,
       includeSubAgents: false,
@@ -253,10 +253,10 @@ describe("buildLoadedCapabilitiesSection", () => {
     expect(section).toContain("connector.github.*");
     expect(section).toContain("飞书");
     expect(section).toContain("connector.feishu.*");
-    expect(section).toContain("重新连接");
+    expect(section).toContain("重新粘贴 Token");
 
     const off = buildLoadedCapabilitiesSection({
-      connectedOAuthProviders: ["github"],
+      connectedProviders: ["github"],
       includeSkills: false,
       includeMcp: false,
       includeSubAgents: false,

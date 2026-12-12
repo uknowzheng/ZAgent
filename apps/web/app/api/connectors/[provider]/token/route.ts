@@ -5,10 +5,10 @@ import { jsonOk, withErrorHandling } from "@/lib/http";
 import { encryptSecret } from "@/lib/crypto";
 import {
   MANUAL_TOKEN_SCOPE,
-  isOAuthProvider,
+  isConnectorProvider,
   normalizeManualToken,
   validateProviderToken,
-} from "@/lib/oauth";
+} from "@/lib/connector-tokens";
 
 export const runtime = "nodejs";
 
@@ -18,12 +18,11 @@ const bodySchema = z.object({ token: z.string().min(1).max(8192) });
  * 手动 Token 配置（GitHub PAT / 飞书 user_access_token）：先向服务商验一次，
  * 通过后加密存进 oauth_connections（scopes=[manual_token] 做来源标记、
  * 无 refresh、expires_at 留空），Agent Connector 直接用、过期提示重新粘贴。
- * 与 OAuth 授权共用同一张连接表，两种来源互斥覆盖、各自撤销。
  */
 export const POST = withErrorHandling(
   async (req: Request, { params }: { params: Promise<{ provider: string }> }) => {
     const { provider } = await params;
-    if (!isOAuthProvider(provider)) {
+    if (!isConnectorProvider(provider)) {
       throw new ZAgentError("invalid_input", "unknown provider", 400);
     }
     const { userId } = await requireUser();

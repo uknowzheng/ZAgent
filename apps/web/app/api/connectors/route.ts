@@ -1,9 +1,7 @@
 import { ZAgentError } from "@zagent/shared/errors";
-import { requireUser } from "@/lib/auth";
-import { adminClient } from "@/lib/auth";
+import { adminClient, requireUser } from "@/lib/auth";
 import { jsonOk, withErrorHandling } from "@/lib/http";
 import { decryptSecret } from "@/lib/crypto";
-import { MANUAL_TOKEN_SCOPE } from "@/lib/oauth";
 
 export const runtime = "nodejs";
 
@@ -19,10 +17,9 @@ export const GET = withErrorHandling(async () => {
   const items = await Promise.all(
     (data ?? []).map(async (row) => {
       const scopes = Array.isArray(row.scopes) ? row.scopes : [];
-      const manual = scopes.includes(MANUAL_TOKEN_SCOPE);
-      // 只有手动 Token 回显末 4 位（OAuth 凭据不回显任何片段）；解密失败就只给来源与状态。
+      // 回显末 4 位便于核对粘贴的是哪把 Token；解密失败就只给状态。
       let keyHint: string | null = null;
-      if (manual && row.access_enc) {
+      if (row.access_enc) {
         try {
           keyHint = `••••${(await decryptSecret(row.access_enc)).slice(-4)}`;
         } catch {
@@ -31,7 +28,6 @@ export const GET = withErrorHandling(async () => {
       }
       return {
         provider: row.provider,
-        source: manual ? ("token" as const) : ("oauth" as const),
         keyHint,
         scopes,
         expiresAt: row.expires_at,

@@ -18,7 +18,7 @@ import { createRuntimeContext, type AgentRuntimeContext } from "./context.js";
 import { buildModels, buildRegistry, registerModelProvider, resolveModel } from "./harness.js";
 import { describeAgentError } from "./agent-errors.js";
 import { SupabaseCredentialStore } from "./model-credentials.js";
-import { loadConnectedOAuthProviders } from "./oauth-connections.js";
+import { loadConnectedProviders } from "./connector-connections.js";
 import {
   buildLoadedCapabilitiesSection,
   loadAgentMcpServers,
@@ -345,7 +345,7 @@ export class WorkspaceAgent implements DurableObject {
       // 无配置行时为 undefined = 不设范围）。清单同时喂给运行时的范围校验与本轮人设尾注，
       // 模型开局就知道自己能用哪些 Skill / MCP / 子 Agent。
       const hasConnectorTools = mainRuntime.toolNames.some((name) => name.startsWith("connector."));
-      const [loadedSkills, loadedMcpServers, subAgentNames, connectedOAuthProviders] = await Promise.all([
+      const [loadedSkills, loadedMcpServers, subAgentNames, connectedProviders] = await Promise.all([
         loadAgentSkills(
           this.env,
           this.runtime.workspaceId,
@@ -361,17 +361,17 @@ export class WorkspaceAgent implements DurableObject {
           : Promise.resolve([] as string[]),
         // 第三方授权（GitHub / 飞书）：用户在设置里连过、且本轮启用了对应 Connector 工具的才提示模型。
         hasConnectorTools
-          ? loadConnectedOAuthProviders(this.env, this.runtime.workspaceId)
+          ? loadConnectedProviders(this.env, this.runtime.workspaceId)
           : Promise.resolve([]),
       ]);
       this.runtime.loadedSkills = loadedSkills;
       this.runtime.loadedMcpServers = loadedMcpServers;
-      this.runtime.connectedOAuthProviders = connectedOAuthProviders;
+      this.runtime.connectedProviders = connectedProviders;
       const loadedSection = buildLoadedCapabilitiesSection({
         skills: loadedSkills,
         mcpServers: loadedMcpServers,
         subAgentNames,
-        connectedOAuthProviders: connectedOAuthProviders.filter(
+        connectedProviders: connectedProviders.filter(
           (provider) =>
             mainRuntime.toolNames.some((name) => name.startsWith(`connector.${provider}.`)),
         ),

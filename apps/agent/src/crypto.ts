@@ -37,7 +37,7 @@ async function importKey(env: Env, usages: Array<"encrypt" | "decrypt">): Promis
 
 const encoder = new TextEncoder();
 
-/** 加密 `iv(12) + ciphertext` 的 base64 载荷（与 apps/web/lib/crypto.ts 一致，供 OAuth 刷新回写）。 */
+/** 加密 `iv(12) + ciphertext` 的 base64 载荷（与 apps/web/lib/crypto.ts 一致）。 */
 export async function encryptSecret(env: Env, plaintext: string): Promise<string> {
   const key = await importKey(env, ["encrypt"]);
   const iv = crypto.getRandomValues(new Uint8Array(12));

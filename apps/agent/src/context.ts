@@ -1,10 +1,10 @@
 /**
  * 每个 DO 对应一个 workspace；工具在运行时需要 workspace 上下文
- * （例如查 Skill 定义、访问 OAuth 凭据）。Harness 在构造时打开，
+ * （例如查 Skill 定义、访问第三方连接器凭据）。Harness 在构造时打开，
  * 而 workspaceId 只有首个请求到达时才知道，因此用一个可写的上下文对象共享。
  */
 import type { LoadedMcpServerRef, LoadedSkillRef } from "./agent-config.js";
-import type { OAuthProviderId } from "./oauth-connections.js";
+import type { ConnectorProviderId } from "./connector-connections.js";
 
 export interface AgentRuntimeContext {
   workspaceId?: string;
@@ -25,7 +25,7 @@ export interface AgentRuntimeContext {
   /** 当前 Agent 已加载的 MCP Servers；undefined 语义同上。 */
   loadedMcpServers?: LoadedMcpServerRef[];
   /** 当前工作区已授权连接的第三方账号（供 Connector 工具取凭据 / 能力清单提示）。 */
-  connectedOAuthProviders?: OAuthProviderId[];
+  connectedProviders?: ConnectorProviderId[];
 }
 
 export function createRuntimeContext(): AgentRuntimeContext {

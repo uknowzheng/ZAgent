@@ -1,14 +1,14 @@
 /**
  * 第三方 Connector 工具（GitHub / 飞书，只读）。
  *
- * token 由 oauth-connections 从 `oauth_connections` 解密取得（过期自动刷新回写），
+ * token 由 connector-connections 从 `oauth_connections` 解密取得（用户手动粘贴的 Token），
  * 本文件只负责调外部 API 并把结果收敛成模型可读的摘要；access token 绝不出现在
  * 工具输出 / details 里。飞书文件 token 是文档标识符（可引用），不是凭据，可回显。
  */
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import type { Env } from "../env.js";
 import type { AgentRuntimeContext } from "../context.js";
-import { fetchProviderJson, type OAuthProviderId } from "../oauth-connections.js";
+import { fetchProviderJson, type ConnectorProviderId } from "../connector-connections.js";
 
 const MAX_DOCUMENT_CHARS = 20_000;
 
@@ -73,7 +73,7 @@ function repoUrl(fullName: { owner: string; repo: string }): string {
 }
 
 export function createConnectorsExtension(env: Env, runtime: AgentRuntimeContext) {
-  const call = (provider: OAuthProviderId, url: string) =>
+  const call = (provider: ConnectorProviderId, url: string) =>
     fetchProviderJson(env, requireWorkspace(runtime), provider, url);
 
   // ---------------- GitHub ----------------
@@ -81,7 +81,7 @@ export function createConnectorsExtension(env: Env, runtime: AgentRuntimeContext
   const githubMe = defineTool({
     name: "connector.github.me",
     description:
-      "Show the connected GitHub account (login, name, email). Uses the user's saved GitHub authorization; fails with reconnect guidance if not connected.",
+      "Show the connected GitHub account (login, name, email). Uses the user's saved GitHub Token; fails with re-paste guidance if not configured.",
     parameters: { type: "object", properties: {} },
     execute: async () => {
       try {
@@ -254,7 +254,7 @@ export function createConnectorsExtension(env: Env, runtime: AgentRuntimeContext
   const feishuMe = defineTool({
     name: "connector.feishu.me",
     description:
-      "Show the connected Feishu account (name, email, open id). Uses the user's saved Feishu authorization; fails with reconnect guidance if not connected.",
+      "Show the connected Feishu account (name, email, open id). Uses the user's saved Feishu Token; fails with re-paste guidance if not configured.",
     parameters: { type: "object", properties: {} },
     execute: async () => {
       try {

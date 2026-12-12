@@ -6,7 +6,7 @@
 export type SettingsSectionId =
   | "account"
   | "workspace"
-  | "oauth"
+  | "connectors"
   | "skills"
   | "mcp"
   | "model-auth"
@@ -26,7 +26,7 @@ export interface SettingsSection {
 export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "account", label: "账号", icon: "👤", group: "通用", description: "账号信息与角色" },
   { id: "workspace", label: "工作区", icon: "🗂️", group: "通用", description: "存储空间与配额" },
-  { id: "oauth", label: "第三方授权", icon: "🔗", group: "通用", description: "GitHub / 飞书 Token 配置与 OAuth 连接" },
+  { id: "connectors", label: "第三方 Token", icon: "🔗", group: "通用", description: "GitHub / 飞书 Token 配置" },
   { id: "model-auth", label: "模型管理", icon: "🔐", group: "通用", description: "按 Provider 配置 API Key / Token 与模型目录" },
   { id: "skills", label: "Skills", icon: "🧩", group: "Agent 与扩展", description: "声明式工作流配置" },
   { id: "mcp", label: "MCP Server", icon: "🔌", group: "Agent 与扩展", description: "HTTP / SSE MCP 服务" },
@@ -61,12 +61,10 @@ export interface SettingsProfile {
   role: string;
 }
 
-/** 第三方连接状态（api.oauth.list 的元素）：手动 Token 与 OAuth 授权共用一张表、两种来源。 */
-export interface OAuthConnection {
+/** 第三方连接状态（api.connectors.list 的元素）：手动 Token 配置的连接记录。 */
+export interface ConnectorConnection {
   provider: "github" | "feishu";
-  /** token = 手动粘贴的 Token；oauth = 官方授权（新窗口）换到的凭据。 */
-  source: "token" | "oauth";
-  /** Token 末 4 位提示（手动 Token 才有；OAuth 凭据不回显）。 */
+  /** Token 末 4 位提示。 */
   keyHint: string | null;
   scopes: string[];
   expiresAt: string | null;
@@ -74,7 +72,7 @@ export interface OAuthConnection {
   updatedAt: string;
 }
 
-export const OAUTH_PROVIDERS = [
+export const CONNECTOR_PROVIDERS = [
   {
     id: "github" as const,
     name: "GitHub",

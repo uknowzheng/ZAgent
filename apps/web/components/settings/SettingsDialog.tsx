@@ -1,20 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { Workspace } from "@zagent/shared/types";
 import { api } from "@/lib/client-api";
 import {
   SETTINGS_GROUPS,
   settingsSection,
   visibleSections,
-  type OAuthConnection,
+  type ConnectorConnection,
   type SettingsProfile,
   type SettingsSectionId,
 } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import { AccountPanel } from "./panels/AccountPanel";
 import { WorkspacePanel } from "./panels/WorkspacePanel";
-import { OAuthPanel } from "./panels/OAuthPanel";
+import { ConnectorPanel } from "./panels/ConnectorPanel";
 import { SkillsPanel } from "./panels/SkillsPanel";
 import { McpPanel } from "./panels/McpPanel";
 import { ModelLoginPanel } from "./panels/ModelLoginPanel";
@@ -47,37 +47,35 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
   const [section, setSection] = useState<SettingsSectionId>(initialSection);
   const [me, setMe] = useState<SettingsProfile | null>(null);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
-  const [connections, setConnections] = useState<OAuthConnection[]>([]);
+  const [connections, setConnections] = useState<ConnectorConnection[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  /** 正在撤销中的 OAuth provider（按钮转圈防重复点击）。 */
+  /** 正在删除中的第三方 Token（按钮转圈防重复点击）。 */
   const [disconnecting, setDisconnecting] = useState<"github" | "feishu" | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] = useState<"github" | "feishu" | null>(null);
 
-  const lastRefreshAtRef = useRef(0);
 
   const refresh = useCallback(async (options?: { silent?: boolean }) => {
     const silent = options?.silent ?? false;
     if (!silent) setLoading(true);
-    lastRefreshAtRef.current = Date.now();
     try {
       const [profile, ws, oauth] = await Promise.all([
         api.me(),
         api.workspace(),
-        api.oauth.list(),
+        api.connectors.list(),
       ]);
       setMe(profile);
       setWorkspace(ws);
       setConnections(oauth.items);
     } catch (error) {
-      // 静默刷新（OAuth 新窗口回来时）失败不覆盖已有的授权结果提示。
+      // 静默刷新失败不打扰当前操作提示。
       if (!silent) setNotice(error instanceof Error ? error.message : "加载失败");
     } finally {
       if (!silent) setLoading(false);
     }
   }, []);
 
-  // 打开时：定位栏目、刷新账号数据，并消费 OAuth 回跳参数（oauth=ok/error…）。
+  // 打开时：定位栏目、刷新账号数据，并消费深链参数（settings=…）。
   useEffect(() => {
     if (!open) return;
     setSection(initialSection);
@@ -85,71 +83,18 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
     void refresh();
 
     const params = new URLSearchParams(window.location.search);
-    const result = params.get("oauth");
-    if (result === "ok") {
-      setNotice("授权成功，Agent 现在可以通过 Connector 工具使用该账号。");
-      setSection("oauth");
-    } else if (result === "error") {
-      setNotice(`授权失败：${params.get("message") ?? "未知错误"}`);
-      setSection("oauth");
-    } else if (result === "state_mismatch") {
-      setNotice("授权校验失败，请重试");
-      setSection("oauth");
-    }
-    if (params.has("oauth") || params.has("settings")) {
-      params.delete("oauth");
+    if (params.has("settings")) {
       params.delete("settings");
-      params.delete("provider");
-      params.delete("message");
       const query = params.toString();
       window.history.replaceState(null, "", query ? `${window.location.pathname}?${query}` : window.location.pathname);
     }
   }, [open, initialSection, refresh]);
 
-  // OAuth 在新窗口授权：结果页 postMessage 通知本页 → 刷新连接状态并提示（原页面不跳转、不丢上下文）。
-  useEffect(() => {
-    if (!open) return;
-    const onMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return;
-      const data = event.data as
-        | { type?: string; result?: string; message?: string }
-        | null;
-      if (!data || data.type !== "zagent:oauth-result") return;
-      if (data.result === "ok") {
-        setNotice("授权成功，Agent 现在可以通过 Connector 工具使用该账号。");
-      } else if (data.result === "error") {
-        setNotice(`授权失败：${data.message || "未知错误"}`);
-      } else if (data.result === "state_mismatch") {
-        setNotice("授权校验失败，请重试");
-      }
-      setSection("oauth");
-      void refresh({ silent: true });
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [open, refresh]);
-
-  // 兜底：从授权新窗口切回本页（或它被关掉）时静默刷新一次连接状态（3 秒内不重复刷，避免闪烁）。
-  useEffect(() => {
-    if (!open) return;
-    const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
-      if (Date.now() - lastRefreshAtRef.current < 3000) return;
-      void refresh({ silent: true });
-    };
-    window.addEventListener("focus", onVisible);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.removeEventListener("focus", onVisible);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [open, refresh]);
-
   async function disconnect(provider: "github" | "feishu") {
     if (disconnecting) return;
     setDisconnecting(provider);
     try {
-      await api.oauth.disconnect(provider);
+      await api.connectors.disconnect(provider);
       setConnections((prev) => prev.filter((item) => item.provider !== provider));
       setNotice("已删除该第三方凭据");
     } catch (error) {
@@ -254,8 +199,8 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
               <>
                 {effectiveSection === "account" && <AccountPanel me={me} />}
                 {effectiveSection === "workspace" && <WorkspacePanel workspace={workspace} />}
-                {effectiveSection === "oauth" && (
-                  <OAuthPanel
+                {effectiveSection === "connectors" && (
+                  <ConnectorPanel
                     connections={connections}
                     disconnecting={disconnecting}
                     onDisconnect={(p) => setConfirmDisconnect(p)}
@@ -276,7 +221,7 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
       <ConfirmDialog
         open={confirmDisconnect !== null}
         title={`删除 ${confirmDisconnect === "feishu" ? "飞书" : "GitHub"} 的凭据？`}
-        description="删除后 Agent 将无法使用该账号的 Connector 工具，需要时可重新粘贴 Token 或走 OAuth 连接。手动 Token 请同时在服务商后台撤销。"
+        description="删除后 Agent 将无法使用该账号的 Connector 工具，需要时可重新粘贴 Token。手动 Token 请同时在服务商后台撤销。"
         confirmText="删除凭据"
         destructive
         submitting={confirmDisconnect !== null && disconnecting === confirmDisconnect}
