@@ -85,6 +85,31 @@ describe("catalogModelOptions / sortCatalogProviders", () => {
     );
   });
 
+  it("labels platform-env credentials as 平台环境变量", () => {
+    const catalog: ModelCatalog = {
+      credentialsReady: true,
+      providers: [
+        entry({
+          id: "openrouter",
+          name: "OpenRouter",
+          models: ["openai/gpt-4.1-mini"],
+          modelCount: 1,
+          platformDefault: true,
+          credential: {
+            type: "api_key",
+            updatedAt: "2026-01-01T00:00:00Z",
+            keyHint: "••••1234",
+            platform: true,
+          },
+        }),
+      ],
+    };
+    const options = catalogModelOptions(catalog);
+    expect(options).toHaveLength(1);
+    expect(options[0]?.description).toContain("平台环境变量");
+    expect(options[0]?.value).toBe("openrouter::openai/gpt-4.1-mini");
+  });
+
   it("sorts logged-in providers first, then by model count desc", () => {
     const sorted = sortCatalogProviders([
       entry({ id: "a", modelCount: 5 }),

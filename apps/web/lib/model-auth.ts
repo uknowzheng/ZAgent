@@ -28,6 +28,8 @@ export interface ModelCredentialStatus {
   expiresAt?: string | null;
   /** API Key 的末 4 位提示，如 "••••1234"。 */
   keyHint?: string;
+  /** 平台环境变量里的密钥（非工作区个人登录）：Web 服务端 env 探测到 OPENAI_API_KEY 等时合成。 */
+  platform?: boolean;
 }
 
 export interface ModelProviderCatalogEntry {
@@ -40,6 +42,8 @@ export interface ModelProviderCatalogEntry {
   oauth: ModelProviderOauthInfo | null;
   /** 特殊 Provider 的接入说明（如 Bedrock / Vertex 需要额外环境变量）。 */
   note?: string;
+  /** 平台默认通道（openai / openrouter）：Agent Worker 服务端环境变量有密钥时无需个人登录即可选用其模型。 */
+  platformDefault?: boolean;
   credential: ModelCredentialStatus | null;
 }
 
@@ -175,12 +179,15 @@ export interface CatalogModelOption {
 export function catalogModelOptions(catalog: ModelCatalog): CatalogModelOption[] {
   const options: CatalogModelOption[] = [];
   for (const provider of catalog.providers) {
-    const platformDefault = provider.id === "openai" || provider.id === "openrouter";
+    const platformDefault =
+      provider.platformDefault ?? (provider.id === "openai" || provider.id === "openrouter");
     if (!provider.credential && !platformDefault) continue;
     const suffix = provider.credential
-      ? provider.credential.type === "oauth"
-        ? "已登录（网页）"
-        : "已登录（API Key）"
+      ? provider.credential.platform
+        ? "平台环境变量"
+        : provider.credential.type === "oauth"
+          ? "已登录（网页）"
+          : "已登录（API Key）"
       : "平台默认通道";
     for (const modelId of provider.models) {
       options.push({

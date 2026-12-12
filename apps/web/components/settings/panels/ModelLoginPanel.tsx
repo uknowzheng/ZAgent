@@ -20,8 +20,17 @@ import { Notice } from "@/components/ui/notice";
 import { Textarea } from "@/components/ui/textarea";
 
 function credentialLabel(entry: ModelProviderCatalogEntry): string | null {
-  if (!entry.credential) return null;
-  return entry.credential.type === "oauth" ? "已登录 · 网页" : "已登录 · API Key";
+  if (entry.credential) {
+    if (entry.credential.platform) return "平台已配置";
+    return entry.credential.type === "oauth" ? "已登录 · 网页" : "已登录 · API Key";
+  }
+  // 平台默认通道（openai/openrouter）即使没有个人登录，服务端环境变量有密钥时也可直接选用模型
+  return entry.platformDefault ? "平台通道" : null;
+}
+
+/** 是否为用户个人登录（平台通道/平台环境变量不算，删除按钮也不对平台密钥生效）。 */
+function isUserCredential(entry: ModelProviderCatalogEntry): boolean {
+  return Boolean(entry.credential && !entry.credential.platform);
 }
 
 function expiresText(iso: string | null | undefined): string | null {
@@ -61,6 +70,8 @@ export function ModelLoginPanel() {
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeTone, setNoticeTone] = useState<"info" | "success" | "error">("info");
+  /** 迁移提示条可关闭（表建好后自动不再出现；未建时关掉只是收起，保存仍会报明确错误）。 */
+  const [migrationBannerDismissed, setMigrationBannerDismissed] = useState(false);
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -294,11 +305,12 @@ export function ModelLoginPanel() {
         （设备码 / 浏览器跳转）。凭据加密保存在当前工作区，登录后在「Agent 设置」里即可选择对应模型。
       </p>
 
-      {catalog && !catalog.credentialsReady && (
-        <Notice tone="error">
-          凭据表尚未迁移（0002）：可先浏览目录，保存登录前请在 Supabase Dashboard → SQL Editor 执行
-          <span className="font-mono"> supabase/migrations/0002_model_credentials.sql</span>。
-        </Notice>
+      {catalog && !catalog.credentialsReady && !migrationBannerDismissed && (
+        <Notice tone="info" onClose={() => setMigrationBannerDismissed(true)}>
+          凭据存储还没建好，所以暂时保存不了登录（目录浏览和平台通道选模型不受影响）。
+          一次性处理：打开 Supabase Dashboard → SQL Editor → New query，粘贴
+          <span className="font-mono"> supabase/migrations/0002_model_credentials.sql</span>
+          的全文并 Run；成功后刷新本页面即可保存。</Notice>
       )}
       {notice && (
         <Notice tone={noticeTone} onClose={() => setNotice(null)}>
@@ -340,7 +352,7 @@ export function ModelLoginPanel() {
                     </span>
                   </span>
                   {status ? (
-                    <Badge variant="success">{status}</Badge>
+                    <Badge variant={isUserCredential(entry) ? "success" : "secondary"}>{status}</Badge>
                   ) : (
                     <span className="shrink-0 text-[11px] text-slate-400">
                       {entry.modelCount} 模型
@@ -365,7 +377,11 @@ export function ModelLoginPanel() {
                 <h3 className="text-sm font-semibold text-ink-900">{selected.name}</h3>
                 <span className="font-mono text-xs text-slate-400">{selected.id}</span>
                 <Badge variant="secondary">{selected.modelCount} 个模型</Badge>
-                {credentialLabel(selected) && <Badge variant="success">{credentialLabel(selected)}</Badge>}
+                {credentialLabel(selected) && (
+                  <Badge variant={isUserCredential(selected) ? "success" : "secondary"}>
+                    {credentialLabel(selected)}
+                  </Badge>
+                )}
                 {selected.credential?.keyHint && (
                   <span className="font-mono text-[11px] text-slate-400">
                     {selected.credential.keyHint}
@@ -376,7 +392,7 @@ export function ModelLoginPanel() {
                     {expiresText(selected.credential.expiresAt)}
                   </span>
                 )}
-                {selected.credential && (
+                {isUserCredential(selected) && (
                   <Button
                     variant="outline"
                     size="sm"
@@ -391,6 +407,16 @@ export function ModelLoginPanel() {
               </div>
 
               {selected.note && <p className="text-xs leading-relaxed text-amber-600">{selected.note}</p>}
+
+              {selected.platformDefault && !isUserCredential(selected) && (
+                <p className="text-xs leading-relaxed text-slate-500">
+                  {selected.credential?.platform
+                    ? `平台环境变量 ${selected.id === "openai" ? "OPENAI_API_KEY" : "OPENROUTER_API_KEY"} 已配置${
+                        selected.credential.keyHint ? `（${selected.credential.keyHint}）` : ""
+                      }，可直接在「Agent 设置」选用该 Provider 的模型；保存个人登录后将改用你的工作区凭据。`
+                    : "平台默认通道：使用 Agent Worker 服务端环境变量中的密钥（OPENAI_API_KEY / OPENROUTER_API_KEY），配置后无需个人登录即可在「Agent 设置」选用该 Provider 的模型；保存个人登录后将改用你的工作区凭据。"}
+                </p>
+              )}
 
               {/* 支持情况 */}
               <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
