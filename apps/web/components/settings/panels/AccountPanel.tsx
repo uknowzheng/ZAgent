@@ -1,25 +1,37 @@
 "use client";
 
 import type { SettingsProfile } from "@/lib/settings";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 
 export function AccountPanel({ me }: { me: SettingsProfile | null }) {
   return (
-    <section className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
-      <h2 className="text-sm font-medium text-slate-700">账号</h2>
-      <dl className="mt-3 space-y-2 text-sm">
-        <div className="flex justify-between">
-          <dt className="text-slate-500">邮箱</dt>
-          <dd className="text-slate-700">{me?.email ?? "—"}</dd>
+    <Card>
+      <CardHeader>
+        <div className="flex items-center justify-between gap-3">
+          <CardTitle>账号</CardTitle>
+          <Badge variant={me?.role === "dev" ? "default" : "secondary"}>
+            {me?.role ?? "user"}
+          </Badge>
         </div>
-        <div className="flex justify-between">
-          <dt className="text-slate-500">昵称</dt>
-          <dd className="text-slate-700">{me?.displayName ?? "—"}</dd>
-        </div>
-        <div className="flex justify-between">
-          <dt className="text-slate-500">角色</dt>
-          <dd className="text-slate-700">{me?.role ?? "user"}</dd>
-        </div>
-      </dl>
-    </section>
+        <CardDescription>当前登录账号与权限角色。</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <dl className="divide-y divide-slate-100 rounded-xl border border-slate-100">
+          <div className="flex items-center justify-between gap-4 px-4 py-2.5 text-sm">
+            <dt className="text-slate-500">邮箱</dt>
+            <dd className="min-w-0 truncate text-slate-700">{me?.email ?? "—"}</dd>
+          </div>
+          <div className="flex items-center justify-between gap-4 px-4 py-2.5 text-sm">
+            <dt className="text-slate-500">昵称</dt>
+            <dd className="min-w-0 truncate text-slate-700">{me?.displayName ?? "—"}</dd>
+          </div>
+          <div className="flex items-center justify-between gap-4 px-4 py-2.5 text-sm">
+            <dt className="text-slate-500">角色</dt>
+            <dd className="text-slate-700">{me?.role ?? "user"}</dd>
+          </div>
+        </dl>
+      </CardContent>
+    </Card>
   );
 }

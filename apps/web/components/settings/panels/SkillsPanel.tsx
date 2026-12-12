@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Download, Upload } from "lucide-react";
 import type { Skill } from "@zagent/shared/types";
 import { api } from "@/lib/client-api";
 import {
@@ -9,7 +10,16 @@ import {
   skillStepsSummary,
   validateSkillManifest,
 } from "@/lib/settings-forms";
+import { cn } from "@/lib/utils";
 import { PanelLoading, Spinner } from "@/components/ui/Loading";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Field, FieldGroup } from "@/components/ui/field";
+import { Notice } from "@/components/ui/notice";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 /** 可下载的示例模板：与 docs/spec/05 的 github-pr-summary 一致，去掉 a2ui 步方便直接试跑。 */
 const TEMPLATE_MANIFEST = {
@@ -63,10 +73,16 @@ function downloadJson(filename: string, data: unknown) {
 export function SkillsPanel() {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeTone, setNoticeTone] = useState<"info" | "success" | "error">("info");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   /** 正在请求中的行 id（启停 / 删除）：对应按钮显示转圈并禁用。 */
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
+
+  function notify(message: string, tone: "info" | "success" | "error" = "info") {
+    setNotice(message);
+    setNoticeTone(tone);
+  }
 
   function setPending(id: string, on: boolean) {
     setPendingIds((prev) => {
@@ -80,6 +96,7 @@ export function SkillsPanel() {
   const [skillName, setSkillName] = useState("");
   const [skillManifest, setSkillManifest] = useState(TEMPLATE_TEXT);
   const [dragActive, setDragActive] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Skill | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const validation = useMemo(
@@ -107,7 +124,7 @@ export function SkillsPanel() {
       const result = await api.skills.list();
       setSkills(result.items);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "加载失败");
+      notify(error instanceof Error ? error.message : "加载失败", "error");
     } finally {
       setLoading(false);
     }
@@ -119,26 +136,27 @@ export function SkillsPanel() {
 
   async function handleImportFile(file: File) {
     if (file.size > MAX_IMPORT_BYTES) {
-      setNotice(`文件超过 ${MAX_IMPORT_BYTES / 1024}KB，无法导入`);
+      notify(`文件超过 ${MAX_IMPORT_BYTES / 1024}KB，无法导入`, "error");
       return;
     }
     let text: string;
     try {
       text = await file.text();
     } catch {
-      setNotice("读取文件失败");
+      notify("读取文件失败", "error");
       return;
     }
     const result = parseSkillImport(text);
     if (!result.ok) {
-      setNotice(`导入失败：${result.error}`);
+      notify(`导入失败：${result.error}`, "error");
       return;
     }
     setEditingId(null);
     setSkillManifest(JSON.stringify(result.manifest, null, 2));
     setSkillName(result.suggestedName);
-    setNotice(
+    notify(
       `已导入「${file.name}」：${result.manifest.name}（${result.manifest.steps.length} 步），核对后点击保存`,
+      "success",
     );
   }
 
@@ -152,7 +170,7 @@ export function SkillsPanel() {
     setEditingId(skill.id);
     setSkillName(skill.name);
     setSkillManifest(JSON.stringify(skill.manifest, null, 2));
-    setNotice(`正在编辑「${skill.name}」，保存后覆盖原配置`);
+    notify(`正在编辑「${skill.name}」，保存后覆盖原配置`);
   }
 
   async function submitSkill() {
@@ -162,7 +180,7 @@ export function SkillsPanel() {
       name: effectiveName,
     });
     if (!checked.ok) {
-      setNotice(`校验未通过：${checked.error}`);
+      notify(`校验未通过：${checked.error}`, "error");
       return;
     }
     setSubmitting(true);
@@ -172,23 +190,24 @@ export function SkillsPanel() {
           description: checked.manifest.description ?? null,
           manifest: checked.manifest,
         });
-        setNotice(`Skill「${effectiveName}」已更新`);
+        notify(`Skill「${effectiveName}」已更新`, "success");
       } else {
         await api.skills.create({
           name: effectiveName,
           description: checked.manifest.description,
           manifest: checked.manifest,
         });
-        setNotice(`Skill「${effectiveName}」已创建`);
+        notify(`Skill「${effectiveName}」已创建`, "success");
       }
       resetForm();
       await refresh();
     } catch (error) {
       const message = error instanceof Error ? error.message : "保存失败";
-      setNotice(
+      notify(
         message.includes("already exists")
           ? `同名 Skill「${effectiveName}」已存在，换个名称或点列表里的「编辑」`
           : message,
+        "error",
       );
     } finally {
       setSubmitting(false);
@@ -202,7 +221,7 @@ export function SkillsPanel() {
       await api.skills.update(skill.id, { enabled: !skill.enabled });
       await refresh();
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "更新失败");
+      notify(error instanceof Error ? error.message : "更新失败", "error");
     } finally {
       setPending(skill.id, false);
     }
@@ -210,17 +229,17 @@ export function SkillsPanel() {
 
   async function remove(skill: Skill) {
     if (pendingIds.has(skill.id)) return;
-    if (!window.confirm(`删除 Skill「${skill.name}」？`)) return;
     setPending(skill.id, true);
     try {
       await api.skills.remove(skill.id);
       if (editingId === skill.id) resetForm();
-      setNotice(`Skill「${skill.name}」已删除`);
+      notify(`Skill「${skill.name}」已删除`, "success");
       await refresh();
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "删除失败");
+      notify(error instanceof Error ? error.message : "删除失败", "error");
     } finally {
       setPending(skill.id, false);
+      setDeleteTarget(null);
     }
   }
 
@@ -229,168 +248,199 @@ export function SkillsPanel() {
   return (
     <div className="space-y-4">
       {notice && (
-        <div className="rounded-xl border border-brand-100 bg-white px-4 py-2 text-sm text-slate-600">
+        <Notice tone={noticeTone} onClose={() => setNotice(null)}>
           {notice}
-        </div>
+        </Notice>
       )}
-      <section className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
-        <h2 className="text-sm font-medium text-slate-700">Skills</h2>
-        <p className="mt-1 text-xs text-slate-400">
-          声明式工作流（http / llm / transform / a2ui / output）。可以手写 JSON、
-          导入导出的 `.skill.json` 文件，或拖拽文件到编辑区。
-        </p>
-
-        <ul className="mt-4 space-y-2">
-          {skills.length === 0 && (
-            <li className="text-xs text-slate-400">
-              还没有 Skill —— 在下方编辑区导入模板或粘贴清单后新增
-            </li>
-          )}
-          {skills.map((skill) => {
-            const steps = skillStepsSummary(skill.manifest);
-            return (
-              <li
-                key={skill.id}
-                className="flex items-center justify-between rounded-xl border border-slate-100 px-4 py-2"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm text-slate-700">{skill.name}</p>
-                  <p className="truncate text-xs text-slate-400">
-                    {skill.description ?? "无描述"}
-                    {steps ? ` · ${steps}` : ""} · {skill.enabled ? "已启用" : "已停用"}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2 text-xs">
-                  <button
-                    onClick={() => startEdit(skill)}
-                    className="text-brand-600 hover:underline"
-                  >
-                    编辑
-                  </button>
-                  <button
-                    onClick={() =>
-                      downloadJson(`${skill.name}.skill.json`, {
-                        name: skill.name,
-                        description: skill.description ?? undefined,
-                        manifest: skill.manifest,
-                      })
-                    }
-                    className="text-brand-600 hover:underline"
-                  >
-                    导出
-                  </button>
-                  <button
-                    onClick={() => void toggleSkill(skill)}
-                    disabled={pendingIds.has(skill.id)}
-                    className="inline-flex items-center gap-1 text-brand-600 hover:underline disabled:opacity-50"
-                  >
-                    {pendingIds.has(skill.id) && <Spinner className="h-3 w-3" />}
-                    {skill.enabled ? "停用" : "启用"}
-                  </button>
-                  <button
-                    onClick={() => void remove(skill)}
-                    disabled={pendingIds.has(skill.id)}
-                    className="inline-flex items-center gap-1 text-red-500 hover:underline disabled:opacity-50"
-                  >
-                    {pendingIds.has(skill.id) && <Spinner className="h-3 w-3" />}
-                    删除
-                  </button>
-                </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>Skills</CardTitle>
+          <CardDescription>
+            声明式工作流（http / llm / transform / a2ui / output）。可以手写 JSON、
+            导入导出的 `.skill.json` 文件，或拖拽文件到编辑区。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <ul className="space-y-2">
+            {skills.length === 0 && (
+              <li className="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-xs text-slate-400">
+                还没有 Skill —— 在下方编辑区导入模板或粘贴清单后新增
               </li>
-            );
-          })}
-        </ul>
-
-        <div
-          className={`mt-4 space-y-2 rounded-xl border border-dashed p-3 transition ${
-            dragActive ? "border-brand-400 bg-brand-50" : "border-slate-200"
-          }`}
-          onDragOver={(event) => {
-            event.preventDefault();
-            setDragActive(true);
-          }}
-          onDragLeave={() => setDragActive(false)}
-          onDrop={(event) => {
-            event.preventDefault();
-            setDragActive(false);
-            const file = event.dataTransfer.files?.[0];
-            if (file) void handleImportFile(file);
-          }}
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,application/json"
-              hidden
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                if (file) void handleImportFile(file);
-                event.target.value = "";
-              }}
-            />
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600"
-            >
-              导入 JSON 文件
-            </button>
-            <button
-              onClick={() => downloadJson("skill-template.json", TEMPLATE_MANIFEST)}
-              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600"
-            >
-              下载模板
-            </button>
-            <span className="text-[11px] text-slate-400">
-              {dragActive ? "松开鼠标即可导入" : `也可以把 .json 文件拖到这里（最大 ${MAX_IMPORT_BYTES / 1024}KB）`}
-            </span>
-          </div>
-
-          <input
-            value={skillName}
-            onChange={(event) => setSkillName(event.target.value)}
-            placeholder="skill-name（小写字母/数字/连字符）"
-            disabled={editingId !== null}
-            className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm disabled:bg-slate-50 disabled:text-slate-400"
-          />
-          {nameError && <p className="text-[11px] text-red-500">{nameError}</p>}
-
-          <textarea
-            value={skillManifest}
-            onChange={(event) => setSkillManifest(event.target.value)}
-            rows={10}
-            spellCheck={false}
-            className="w-full rounded-lg border border-slate-200 px-3 py-1.5 font-mono text-xs"
-          />
-          {validation.ok ? (
-            <p className="text-[11px] text-brand-600">
-              ✓ 格式有效 · {validation.manifest.steps.length} 步（
-              {validation.manifest.steps.map((s) => s.type).join(" → ")}）
-            </p>
-          ) : (
-            <p className="text-[11px] text-red-500">{validation.error}</p>
-          )}
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => void submitSkill()}
-              disabled={!canSubmit}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs text-white disabled:opacity-50"
-            >
-              {submitting && <Spinner />}
-              {submitting ? "保存中…" : editingId ? "保存修改" : "新增 Skill"}
-            </button>
-            {editingId && (
-              <button
-                onClick={resetForm}
-                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600"
-              >
-                取消编辑
-              </button>
             )}
-          </div>
-        </div>
-      </section>
+            {skills.map((skill) => {
+              const steps = skillStepsSummary(skill.manifest);
+              return (
+                <li
+                  key={skill.id}
+                  className="flex items-center justify-between gap-4 rounded-xl border border-slate-100 px-3.5 py-2.5 transition hover:border-brand-100"
+                >
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-2 truncate text-sm text-slate-700">
+                      {skill.name}
+                      <Badge variant={skill.enabled ? "success" : "secondary"}>
+                        {skill.enabled ? "已启用" : "已停用"}
+                      </Badge>
+                    </p>
+                    <p className="truncate text-xs text-slate-400">
+                      {skill.description ?? "无描述"}
+                      {steps ? ` · ${steps}` : ""}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button variant="ghost" size="xs" onClick={() => startEdit(skill)}>
+                      编辑
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() =>
+                        downloadJson(`${skill.name}.skill.json`, {
+                          name: skill.name,
+                          description: skill.description ?? undefined,
+                          manifest: skill.manifest,
+                        })
+                      }
+                    >
+                      导出
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => void toggleSkill(skill)}
+                      disabled={pendingIds.has(skill.id)}
+                    >
+                      {pendingIds.has(skill.id) && <Spinner className="size-3" />}
+                      {skill.enabled ? "停用" : "启用"}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="text-red-600 hover:bg-red-50 hover:text-red-700"
+                      onClick={() => setDeleteTarget(skill)}
+                      disabled={pendingIds.has(skill.id)}
+                    >
+                      删除
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+
+          <FieldGroup
+            className={cn(
+              "space-y-3 transition",
+              dragActive && "border-brand-300 bg-brand-50",
+            )}
+            onDragOver={(event) => {
+              event.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragActive(false);
+              const file = event.dataTransfer.files?.[0];
+              if (file) void handleImportFile(file);
+            }}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                hidden
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void handleImportFile(file);
+                  event.target.value = "";
+                }}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Upload className="size-3.5" />
+                导入 JSON 文件
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => downloadJson("skill-template.json", TEMPLATE_MANIFEST)}
+              >
+                <Download className="size-3.5" />
+                下载模板
+              </Button>
+              <span className="text-[11px] text-slate-400">
+                {dragActive
+                  ? "松开鼠标即可导入"
+                  : `也可以把 .json 文件拖到这里（最大 ${MAX_IMPORT_BYTES / 1024}KB）`}
+              </span>
+            </div>
+
+            <Field
+              label="Skill 名称"
+              htmlFor="skill-name"
+              error={nameError}
+              hint="小写字母 / 数字 / 连字符，导入清单后会自动带入"
+            >
+              <Input
+                id="skill-name"
+                value={skillName}
+                onChange={(event) => setSkillName(event.target.value)}
+                placeholder="skill-name（小写字母/数字/连字符）"
+                disabled={editingId !== null}
+              />
+            </Field>
+
+            <Field label="Manifest JSON" htmlFor="skill-manifest">
+              <Textarea
+                id="skill-manifest"
+                value={skillManifest}
+                onChange={(event) => setSkillManifest(event.target.value)}
+                rows={10}
+                spellCheck={false}
+                className="font-mono text-xs"
+              />
+            </Field>
+
+            {validation.ok ? (
+              <p className="text-[11px] text-brand-600">
+                ✓ 格式有效 · {validation.manifest.steps.length} 步（
+                {validation.manifest.steps.map((s) => s.type).join(" → ")}）
+              </p>
+            ) : (
+              <p className="text-[11px] text-red-500">{validation.error}</p>
+            )}
+
+            <div className="flex items-center gap-2">
+              <Button size="sm" onClick={() => void submitSkill()} disabled={!canSubmit}>
+                {submitting && <Spinner className="size-3" />}
+                {submitting ? "保存中…" : editingId ? "保存修改" : "新增 Skill"}
+              </Button>
+              {editingId && (
+                <Button variant="outline" size="sm" onClick={resetForm}>
+                  取消编辑
+                </Button>
+              )}
+            </div>
+          </FieldGroup>
+        </CardContent>
+      </Card>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title={`删除 Skill「${deleteTarget?.name ?? ""}」？`}
+        description="删除后无法恢复，已绑定该 Skill 的 Agent 下次对话将不再加载。"
+        confirmText="删除"
+        destructive
+        submitting={deleteTarget ? pendingIds.has(deleteTarget.id) : false}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) void remove(deleteTarget);
+        }}
+      />
     </div>
   );
 }

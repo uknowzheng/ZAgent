@@ -15,7 +15,16 @@ import {
   skillStepsSummary,
   toStoredIds,
 } from "@/lib/settings-forms";
+import { cn } from "@/lib/utils";
 import { PanelLoading, Spinner } from "@/components/ui/Loading";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Notice } from "@/components/ui/notice";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Textarea } from "@/components/ui/textarea";
 
 const MODEL_SUGGESTIONS = [
   "meta/muse-ember-1.1:free",
@@ -52,20 +61,19 @@ function ToolPicker({
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 p-3">
+    <div className="rounded-xl border border-slate-200 bg-white p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs font-medium text-slate-600">
           启用工具（{selected.length}/{AGENT_TOOLS.length}）
         </p>
-        <div className="flex gap-2 text-xs">
-          <button
-            type="button"
-            onClick={() => onChange(AGENT_TOOLS.map((tool) => tool.name))}
-            className="text-brand-600 hover:underline"
-          >
-            全选（不限制）
-          </button>
-        </div>
+        <Button
+          type="button"
+          variant="link"
+          size="xs"
+          onClick={() => onChange(AGENT_TOOLS.map((tool) => tool.name))}
+        >
+          全选（不限制）
+        </Button>
       </div>
       <div className="mt-3 space-y-3">
         {AGENT_TOOL_GROUPS.map((group) => (
@@ -74,15 +82,17 @@ function ToolPicker({
             <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
               {AGENT_TOOLS.filter((tool) => tool.group === group).map((tool) => {
                 const checked = selectedSet.has(tool.name);
+                const id = `agent-tool-${tool.name.replace(/\./g, "-")}`;
                 return (
                   <label
                     key={tool.name}
-                    className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-100 px-2.5 py-2 hover:border-brand-100"
+                    htmlFor={id}
+                    className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-100 px-2.5 py-2 transition hover:border-brand-200 hover:bg-brand-50/40"
                   >
-                    <input
-                      type="checkbox"
+                    <Checkbox
+                      id={id}
                       checked={checked}
-                      onChange={(event) => toggle(tool.name, event.target.checked)}
+                      onCheckedChange={(value) => toggle(tool.name, value === true)}
                       className="mt-0.5"
                       aria-label={tool.label}
                     />
@@ -134,51 +144,59 @@ function RefListPicker({
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 p-3">
+    <div className="rounded-xl border border-slate-200 bg-white p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs font-medium text-slate-600">
           {title}（已选 {selected.length}/{enabledCount} 个已启用）
         </p>
-        <button
+        <Button
           type="button"
+          variant="link"
+          size="xs"
           onClick={() => onChange(items.filter((item) => item.enabled).map((item) => item.id))}
-          className="text-xs text-brand-600 hover:underline"
         >
           全选已启用（不限制）
-        </button>
+        </Button>
       </div>
       {items.length === 0 ? (
         <p className="mt-2 text-[11px] text-slate-400">{emptyText}</p>
       ) : (
         <div className="mt-2 space-y-1">
-          {items.map((item) => (
-            <label
-              key={item.id}
-              className={`flex items-start gap-2 rounded-lg border border-slate-100 px-2.5 py-1.5 ${
-                item.enabled ? "cursor-pointer hover:border-brand-100" : "opacity-55"
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={selectedSet.has(item.id)}
-                disabled={!item.enabled}
-                onChange={(event) => toggle(item.id, event.target.checked)}
-                className="mt-0.5"
-                aria-label={item.name}
-              />
-              <span className="min-w-0">
-                <span className="block truncate text-xs font-medium text-slate-700">
-                  {item.name}
-                  {!item.enabled && (
-                    <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
-                      已停用
-                    </span>
-                  )}
+          {items.map((item) => {
+            const id = `agent-ref-${item.id}`;
+            return (
+              <label
+                key={item.id}
+                htmlFor={id}
+                className={cn(
+                  "flex items-start gap-2 rounded-lg border border-slate-100 px-2.5 py-1.5 transition",
+                  item.enabled
+                    ? "cursor-pointer hover:border-brand-200 hover:bg-brand-50/40"
+                    : "opacity-55",
+                )}
+              >
+                <Checkbox
+                  id={id}
+                  checked={selectedSet.has(item.id)}
+                  disabled={!item.enabled}
+                  onCheckedChange={(value) => toggle(item.id, value === true)}
+                  className="mt-0.5"
+                  aria-label={item.name}
+                />
+                <span className="min-w-0">
+                  <span className="block truncate text-xs font-medium text-slate-700">
+                    {item.name}
+                    {!item.enabled && (
+                      <Badge variant="secondary" className="ml-2">
+                        已停用
+                      </Badge>
+                    )}
+                  </span>
+                  <span className="block truncate text-[11px] text-slate-400">{item.sub}</span>
                 </span>
-                <span className="block truncate text-[11px] text-slate-400">{item.sub}</span>
-              </span>
-            </label>
-          ))}
+              </label>
+            );
+          })}
         </div>
       )}
       {items.length > 0 && selected.length === 0 && (
@@ -191,10 +209,12 @@ function RefListPicker({
 }
 
 function ModelInput({
+  id,
   value,
   onChange,
   listKey,
 }: {
+  id: string;
   value: string;
   onChange: (value: string) => void;
   listKey: string;
@@ -202,12 +222,12 @@ function ModelInput({
   const datalistId = `agent-model-options-${listKey}`;
   return (
     <>
-      <input
+      <Input
+        id={id}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder="模型（可选，留空用平台默认；如 meta/muse-ember-1.1:free）"
         list={datalistId}
-        className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
       />
       <datalist id={datalistId}>
         {MODEL_SUGGESTIONS.map((model) => (
@@ -227,10 +247,12 @@ export function AgentsPanel() {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeTone, setNoticeTone] = useState<"info" | "success" | "error">("info");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   /** 正在删除的子 Agent id：对应行按钮显示转圈并禁用。 */
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AgentConfig | null>(null);
 
   /** 左列表选中项；null 时默认落到主 Agent。 */
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -254,6 +276,11 @@ export function AgentsPanel() {
   );
   const [newSkillIds, setNewSkillIds] = useState<string[]>([]);
   const [newMcpIds, setNewMcpIds] = useState<string[]>([]);
+
+  function notify(message: string, tone: "info" | "success" | "error" = "info") {
+    setNotice(message);
+    setNoticeTone(tone);
+  }
 
   const mainAgent = useMemo(
     () => agents.find((agent) => agent.kind === "main") ?? null,
@@ -317,10 +344,10 @@ export function AgentsPanel() {
       }
       if (agentsResult.status === "rejected") {
         const error = agentsResult.reason;
-        setNotice(error instanceof Error ? error.message : "加载失败");
+        notify(error instanceof Error ? error.message : "加载失败", "error");
       }
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "加载失败");
+      notify(error instanceof Error ? error.message : "加载失败", "error");
     } finally {
       setLoading(false);
     }
@@ -386,10 +413,10 @@ export function AgentsPanel() {
       });
       setCreating(false);
       setSelectedId(created.id);
-      setNotice(`子 Agent「${created.name}」已创建`);
+      notify(`子 Agent「${created.name}」已创建`, "success");
       await refresh();
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "创建失败");
+      notify(error instanceof Error ? error.message : "创建失败", "error");
     } finally {
       setSubmitting(false);
     }
@@ -415,14 +442,15 @@ export function AgentsPanel() {
         skillIds: toStoredIds(editSkillIds, skills),
         mcpIds: toStoredIds(editMcpIds, mcpServers),
       });
-      setNotice(
+      notify(
         selectedAgent.kind === "main"
           ? `「${editName.trim()}」已保存，下一条对话起生效`
           : `${kindLabel}「${editName.trim()}」已更新`,
+        "success",
       );
       await refresh();
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "保存失败");
+      notify(error instanceof Error ? error.message : "保存失败", "error");
     } finally {
       setSubmitting(false);
     }
@@ -430,17 +458,17 @@ export function AgentsPanel() {
 
   async function remove(agent: AgentConfig) {
     if (agent.kind === "main" || pendingDeleteId === agent.id) return;
-    if (!window.confirm(`删除子 Agent「${agent.name}」？`)) return;
     setPendingDeleteId(agent.id);
     try {
       await api.agents.remove(agent.id);
       if (selectedId === agent.id) setSelectedId(null);
-      setNotice(`子 Agent「${agent.name}」已删除`);
+      notify(`子 Agent「${agent.name}」已删除`, "success");
       await refresh();
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "删除失败");
+      notify(error instanceof Error ? error.message : "删除失败", "error");
     } finally {
       setPendingDeleteId(null);
+      setDeleteTarget(null);
     }
   }
 
@@ -449,9 +477,9 @@ export function AgentsPanel() {
   return (
     <div className="space-y-4">
       {notice && (
-        <div className="rounded-xl border border-brand-100 bg-white px-4 py-2 text-sm text-slate-600">
+        <Notice tone={noticeTone} onClose={() => setNotice(null)}>
           {notice}
-        </div>
+        </Notice>
       )}
 
       <section className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
@@ -460,16 +488,14 @@ export function AgentsPanel() {
           <div className="shrink-0 border-b border-slate-100 bg-brand-50/40 p-3 md:w-56 md:border-b-0 md:border-r">
             <div className="flex items-center justify-between px-1">
               <h2 className="text-sm font-medium text-slate-700">Agent 列表</h2>
-              <button
+              <Button
+                variant={creating ? "secondary" : "ghost"}
+                size="xs"
                 onClick={startCreate}
-                className={`rounded-lg px-2 py-1 text-xs ${
-                  creating
-                    ? "bg-brand-100 font-medium text-brand-700"
-                    : "text-brand-600 hover:bg-white"
-                }`}
+                className={creating ? "font-medium text-brand-700" : "text-brand-600"}
               >
                 + 新建
-              </button>
+              </Button>
             </div>
             <p className="mt-1 px-1 text-[11px] text-slate-400">
               主 Agent 固定置顶；点选后在右侧编辑配置
@@ -484,29 +510,25 @@ export function AgentsPanel() {
                     <button
                       onClick={() => selectAgent(agent)}
                       aria-current={active ? "true" : undefined}
-                      className={`w-full rounded-lg px-2.5 py-2 text-left transition ${
+                      className={cn(
+                        "w-full rounded-lg px-2.5 py-2 text-left outline-none transition focus-visible:ring-2 focus-visible:ring-ring/60",
                         active
                           ? "bg-white shadow-sm ring-1 ring-brand-200"
-                          : "hover:bg-white/70"
-                      }`}
+                          : "hover:bg-white/70",
+                      )}
                     >
                       <span className="flex items-center gap-1.5">
                         <span
-                          className={`min-w-0 flex-1 truncate text-sm ${
-                            active ? "font-medium text-slate-800" : "text-slate-600"
-                          }`}
+                          className={cn(
+                            "min-w-0 flex-1 truncate text-sm",
+                            active ? "font-medium text-slate-800" : "text-slate-600",
+                          )}
                         >
                           {agent.name}
                         </span>
-                        <span
-                          className={`shrink-0 rounded px-1 py-0.5 text-[10px] ${
-                            isMain
-                              ? "bg-brand-100 text-brand-700"
-                              : "bg-slate-100 text-slate-500"
-                          }`}
-                        >
+                        <Badge variant={isMain ? "default" : "secondary"}>
                           {isMain ? "主" : "子"}
-                        </span>
+                        </Badge>
                       </span>
                       <span className="mt-0.5 block truncate text-[11px] text-slate-400">
                         {agent.model ?? "默认模型"} · {toolSummary(agent)}
@@ -526,31 +548,39 @@ export function AgentsPanel() {
           {/* 右侧：选中 Agent 的配置 */}
           <div className="min-w-0 flex-1 p-5">
             {creating ? (
-              <div className="space-y-2">
+              <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-medium text-slate-700">新建子 Agent</h3>
-                  <button
-                    onClick={cancelCreate}
-                    className="text-xs text-slate-400 hover:text-slate-600"
-                  >
+                  <Button variant="ghost" size="xs" onClick={cancelCreate}>
                     取消
-                  </button>
+                  </Button>
                 </div>
-                <input
-                  value={newName}
-                  onChange={(event) => setNewName(event.target.value)}
-                  placeholder="子 Agent 名称"
-                  maxLength={64}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-                />
-                <ModelInput value={newModel} onChange={setNewModel} listKey="new" />
-                <textarea
-                  value={newPrompt}
-                  onChange={(event) => setNewPrompt(event.target.value)}
-                  placeholder="人设（系统提示词）"
-                  rows={3}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-                />
+                <Field label="名称" htmlFor="agent-new-name">
+                  <Input
+                    id="agent-new-name"
+                    value={newName}
+                    onChange={(event) => setNewName(event.target.value)}
+                    placeholder="子 Agent 名称"
+                    maxLength={64}
+                  />
+                </Field>
+                <Field label="模型" htmlFor="agent-new-model">
+                  <ModelInput
+                    id="agent-new-model"
+                    value={newModel}
+                    onChange={setNewModel}
+                    listKey="new"
+                  />
+                </Field>
+                <Field label="人设（系统提示词）" htmlFor="agent-new-prompt">
+                  <Textarea
+                    id="agent-new-prompt"
+                    value={newPrompt}
+                    onChange={(event) => setNewPrompt(event.target.value)}
+                    placeholder="人设（系统提示词）"
+                    rows={3}
+                  />
+                </Field>
                 <ToolPicker selected={newTools} onChange={setNewTools} />
                 <RefListPicker
                   title="已加载 Skill"
@@ -566,32 +596,26 @@ export function AgentsPanel() {
                   onChange={setNewMcpIds}
                   emptyText="还没有配置 MCP Server，去「MCP」面板新建；新建后回到这里勾选加载。"
                 />
-                <button
+                <Button
+                  size="sm"
                   onClick={() => void createAgent()}
                   disabled={
                     !newName.trim() || newTools.length === 0 || !canSaveNewRefs || submitting
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs text-white disabled:opacity-50"
                 >
-                  {submitting && <Spinner />}
+                  {submitting && <Spinner className="size-3" />}
                   {submitting ? "创建中…" : "新增子 Agent"}
-                </button>
+                </Button>
               </div>
             ) : selectedAgent ? (
-              <div className="space-y-2">
+              <div className="space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <h3 className="text-sm font-medium text-slate-700">
+                    <h3 className="flex items-center gap-2 text-sm font-medium text-slate-700">
                       {selectedAgent.name}
-                      <span
-                        className={`ml-2 rounded px-1.5 py-0.5 text-[10px] ${
-                          selectedAgent.kind === "main"
-                            ? "bg-brand-100 text-brand-700"
-                            : "bg-slate-100 text-slate-500"
-                        }`}
-                      >
+                      <Badge variant={selectedAgent.kind === "main" ? "default" : "secondary"}>
                         {selectedAgent.kind === "main" ? "主 Agent" : "子 Agent"}
-                      </span>
+                      </Badge>
                     </h3>
                     <p className="mt-1 text-[11px] text-slate-400">
                       {selectedAgent.kind === "main"
@@ -600,37 +624,44 @@ export function AgentsPanel() {
                     </p>
                   </div>
                   {selectedAgent.kind !== "main" && (
-                    <button
-                      onClick={() => void remove(selectedAgent)}
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => setDeleteTarget(selectedAgent)}
                       disabled={pendingDeleteId === selectedAgent.id}
-                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1 text-xs text-red-600 disabled:opacity-50"
                     >
-                      {pendingDeleteId === selectedAgent.id && <Spinner />}
+                      {pendingDeleteId === selectedAgent.id && <Spinner className="size-3" />}
                       {pendingDeleteId === selectedAgent.id ? "删除中…" : "删除"}
-                    </button>
+                    </Button>
                   )}
                 </div>
 
-                <label className="block text-[11px] font-medium text-slate-500">名称</label>
-                <input
-                  value={editName}
-                  onChange={(event) => setEditName(event.target.value)}
-                  placeholder="名称"
-                  maxLength={64}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-                />
-                <label className="block text-[11px] font-medium text-slate-500">模型</label>
-                <ModelInput value={editModel} onChange={setEditModel} listKey="edit" />
-                <label className="block text-[11px] font-medium text-slate-500">
-                  人设（系统提示词）
-                </label>
-                <textarea
-                  value={editPrompt}
-                  onChange={(event) => setEditPrompt(event.target.value)}
-                  placeholder="例如：你是一名严谨的工程师，回答先给结论…"
-                  rows={4}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-                />
+                <Field label="名称" htmlFor="agent-edit-name">
+                  <Input
+                    id="agent-edit-name"
+                    value={editName}
+                    onChange={(event) => setEditName(event.target.value)}
+                    placeholder="名称"
+                    maxLength={64}
+                  />
+                </Field>
+                <Field label="模型" htmlFor="agent-edit-model">
+                  <ModelInput
+                    id="agent-edit-model"
+                    value={editModel}
+                    onChange={setEditModel}
+                    listKey="edit"
+                  />
+                </Field>
+                <Field label="人设（系统提示词）" htmlFor="agent-edit-prompt">
+                  <Textarea
+                    id="agent-edit-prompt"
+                    value={editPrompt}
+                    onChange={(event) => setEditPrompt(event.target.value)}
+                    placeholder="例如：你是一名严谨的工程师，回答先给结论…"
+                    rows={4}
+                  />
+                </Field>
                 <ToolPicker selected={editTools} onChange={setEditTools} />
                 <RefListPicker
                   title="已加载 Skill"
@@ -646,8 +677,9 @@ export function AgentsPanel() {
                   onChange={setEditMcpIds}
                   emptyText="还没有配置 MCP Server，去「MCP」面板新建；新建后回到这里勾选加载。"
                 />
-                <div className="flex items-center gap-2 pt-1">
-                  <button
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Button
+                    size="sm"
                     onClick={() => void saveEdit()}
                     disabled={
                       !editName.trim() ||
@@ -655,17 +687,17 @@ export function AgentsPanel() {
                       !canSaveEditRefs ||
                       submitting
                     }
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs text-white disabled:opacity-50"
                   >
-                    {submitting && <Spinner />}
+                    {submitting && <Spinner className="size-3" />}
                     {submitting ? "保存中…" : "保存设置"}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
                     onClick={() => setSelectedId(selectedAgent.id)}
-                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600"
                   >
                     重置改动
-                  </button>
+                  </Button>
                   <span className="text-[11px] text-slate-400">
                     {toolSummary(selectedAgent)} · {refSummary(selectedAgent.skillIds.length, "Skill")} ·{" "}
                     {refSummary(selectedAgent.mcpIds.length, "MCP")}
@@ -678,6 +710,19 @@ export function AgentsPanel() {
           </div>
         </div>
       </section>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title={`删除子 Agent「${deleteTarget?.name ?? ""}」？`}
+        description="删除后无法恢复，主 Agent 将不能再通过 subagent 工具调用它。"
+        confirmText="删除"
+        destructive
+        submitting={deleteTarget ? pendingDeleteId === deleteTarget.id : false}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) void remove(deleteTarget);
+        }}
+      />
     </div>
   );
 }

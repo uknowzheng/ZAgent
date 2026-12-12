@@ -11,6 +11,7 @@ import {
   type SettingsProfile,
   type SettingsSectionId,
 } from "@/lib/settings";
+import { cn } from "@/lib/utils";
 import { AccountPanel } from "./panels/AccountPanel";
 import { WorkspacePanel } from "./panels/WorkspacePanel";
 import { OAuthPanel } from "./panels/OAuthPanel";
@@ -19,6 +20,16 @@ import { McpPanel } from "./panels/McpPanel";
 import { AgentsPanel } from "./panels/AgentsPanel";
 import { DevPanel } from "./panels/DevPanel";
 import { LoadingLine } from "@/components/ui/Loading";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/ui/notice";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 interface SettingsDialogProps {
   open: boolean;
@@ -40,6 +51,7 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
   const [loading, setLoading] = useState(true);
   /** 正在撤销中的 OAuth provider（按钮转圈防重复点击）。 */
   const [disconnecting, setDisconnecting] = useState<"github" | "feishu" | null>(null);
+  const [confirmDisconnect, setConfirmDisconnect] = useState<"github" | "feishu" | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -88,24 +100,8 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
     }
   }, [open, initialSection, refresh]);
 
-  // Esc 关闭 + 锁住背景滚动。
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = previous;
-    };
-  }, [open, onClose]);
-
   async function disconnect(provider: "github" | "feishu") {
     if (disconnecting) return;
-    if (!window.confirm("确定撤销该授权？")) return;
     setDisconnecting(provider);
     try {
       await api.oauth.disconnect(provider);
@@ -115,6 +111,7 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
       setNotice(error instanceof Error ? error.message : "撤销失败");
     } finally {
       setDisconnecting(null);
+      setConfirmDisconnect(null);
     }
   }
 
@@ -128,16 +125,16 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
     section === "dev" && !isDev ? "account" : section;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Agent 设置"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
       }}
     >
-      <div className="flex h-[min(640px,88vh)] w-[min(920px,94vw)] flex-col overflow-hidden rounded-2xl bg-white shadow-xl md:flex-row">
+      <DialogContent className="flex h-[min(640px,88vh)] w-[min(920px,94vw)] max-w-none flex-col gap-0 overflow-hidden p-0 md:flex-row">
+        <DialogTitle className="sr-only">Agent 设置</DialogTitle>
+        <DialogDescription className="sr-only">主 / 子 Agent 与账号、扩展配置</DialogDescription>
+
         {/* 左侧栏目菜单 */}
         <nav
           aria-label="设置栏目"
@@ -162,11 +159,13 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
                       key={item.id}
                       onClick={() => setSection(item.id)}
                       aria-current={isActive ? "page" : undefined}
-                      className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm ${
+                      className={cn(
+                        "flex shrink-0 items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm outline-none transition",
+                        "focus-visible:ring-2 focus-visible:ring-ring/60",
                         isActive
-                          ? "bg-brand-100 font-medium text-brand-700"
-                          : "text-slate-600 hover:bg-white"
-                      }`}
+                          ? "bg-white font-medium text-brand-700 shadow-sm ring-1 ring-brand-100"
+                          : "text-slate-600 hover:bg-white/70",
+                      )}
                     >
                       <span className="text-xs">{item.icon}</span>
                       {item.label}
@@ -185,24 +184,24 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
               <h2 className="text-base font-semibold text-ink-900">{settingsSection(effectiveSection).label}</h2>
               <p className="text-xs text-slate-500">{active.description}</p>
             </div>
-            <button
-              onClick={onClose}
-              className="rounded-lg px-2 py-1 text-lg leading-none text-slate-400 hover:bg-slate-50 hover:text-slate-600"
-              title="关闭 (Esc)"
-              aria-label="关闭设置"
-            >
-              ×
-            </button>
+            <DialogClose asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 text-lg font-normal text-slate-400 hover:text-slate-600"
+                title="关闭 (Esc)"
+                aria-label="关闭设置"
+              >
+                ×
+              </Button>
+            </DialogClose>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto bg-brand-50/30 px-6 py-5">
             {notice && (
-              <div className="mb-4 rounded-xl border border-brand-100 bg-white px-4 py-2 text-sm text-slate-600">
+              <Notice className="mb-4" onClose={() => setNotice(null)}>
                 {notice}
-                <button className="ml-2 underline" onClick={() => setNotice(null)}>
-                  关闭
-                </button>
-              </div>
+              </Notice>
             )}
             {loading && effectiveSection !== "skills" && effectiveSection !== "mcp" && effectiveSection !== "agents" ? (
               <LoadingLine />
@@ -214,7 +213,7 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
                   <OAuthPanel
                     connections={connections}
                     disconnecting={disconnecting}
-                    onDisconnect={(p) => void disconnect(p)}
+                    onDisconnect={(p) => setConfirmDisconnect(p)}
                   />
                 )}
                 {effectiveSection === "skills" && <SkillsPanel />}
@@ -225,7 +224,20 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
             )}
           </div>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+
+      <ConfirmDialog
+        open={confirmDisconnect !== null}
+        title={`撤销 ${confirmDisconnect === "feishu" ? "飞书" : "GitHub"} 授权？`}
+        description="撤销后 Agent 将无法使用该账号的 Connector 工具，需要时可随时重新连接。"
+        confirmText="撤销"
+        destructive
+        submitting={confirmDisconnect !== null && disconnecting === confirmDisconnect}
+        onCancel={() => setConfirmDisconnect(null)}
+        onConfirm={() => {
+          if (confirmDisconnect) void disconnect(confirmDisconnect);
+        }}
+      />
+    </Dialog>
   );
 }
