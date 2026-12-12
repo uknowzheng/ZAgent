@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent } from "react";
 import type {
   FileNode,
   Session,
@@ -11,6 +11,7 @@ import type {
 } from "@zagent/shared/types";
 import { api, formatBytes, uploadFile } from "@/lib/client-api";
 import { ancestorFolderIds, buildTreeIndexes, folderPath } from "@/lib/tree";
+import { attachmentKind, clipboardFiles, normalizeAttachmentName, splitFileName } from "@/lib/attachments";
 import { A2UISurfaceList, type A2UIActionEvent } from "@/components/a2ui/A2UISurfaceList";
 import { WorkspaceTree, type SessionMoveInput } from "@/components/workspace/WorkspaceTree";
 import { NamePromptDialog } from "@/components/workspace/NamePromptDialog";
@@ -19,7 +20,7 @@ import { isSettingsSectionId, type SettingsSectionId } from "@/lib/settings";
 import { PanelLoading, Spinner } from "@/components/ui/Loading";
 
 type Item =
-  | { kind: "user"; id: string; text: string; attachments: string[]; steered?: boolean }
+  | { kind: "user"; id: string; text: string; attachments: UserAttachment[]; steered?: boolean }
   | { kind: "assistant"; id: string; text: string }
   | {
       kind: "tool";
@@ -43,7 +44,11 @@ function toItems(transcript: TranscriptItem[]): Item[] {
         kind: "user",
         id: entry.id,
         text: entry.text,
-        attachments: (entry.attachments ?? []).map((item) => item.name ?? item.fileId),
+        attachments: (entry.attachments ?? []).map((item) => ({
+          fileId: item.fileId,
+          name: item.name ?? item.fileId,
+          kind: item.kind,
+        })),
       });
     } else if (entry.kind === "assistant") {
       if (entry.text) output.push({ kind: "assistant", id: entry.id, text: entry.text });
@@ -75,7 +80,18 @@ interface Attachment {
   name: string;
   mime: string;
   kind: "image" | "file";
-  url?: string;
+  size?: number;
+  /** 本地对象 URL（粘贴/选择后立即生成的图片预览）；已发送气泡复用同一预览。 */
+  previewUrl?: string;
+}
+
+/** 已发送消息里的附件引用：历史回放只有 fileId/名称/类型，图片预览按 fileId 再换下载链接。 */
+interface UserAttachment {
+  fileId: string;
+  name: string;
+  kind: "image" | "file";
+  mime?: string;
+  previewUrl?: string;
 }
 
 const EMPTY_USAGE: TokenUsage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
@@ -139,12 +155,14 @@ export function ChatWorkspace() {
     setSettingsOpen(true);
   }, []);
 
-  // 深链 /chat?settings=skills（旧 /settings 页面与 OAuth 回跳都走这里）。
+  // 深链 /chat?settings=skills（旧 /settings 页面重定向也走这里）。
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get("settings");
     if (isSettingsSectionId(requested)) openSettings(requested);
   }, [openSettings]);
 
+  /** 已创建的本地预览对象 URL：组件卸载时统一回收；已发送的气泡复用同一 URL 展示预览。 */
+  const previewUrlsRef = useRef<Set<string>>(new Set());
   const socketRef = useRef<WebSocket | null>(null);
   const runIdRef = useRef<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -154,6 +172,30 @@ export function ChatWorkspace() {
     () => sessions.find((session) => session.id === activeSessionId) ?? null,
     [sessions, activeSessionId],
   );
+
+  /** 历史记录里的图片没有本地预览对象：按 fileId 换预签名下载链接后补到对应气泡（失败静默降级为文件名）。 */
+  const resolveImagePreviews = useCallback((list: Item[]) => {
+    for (const item of list) {
+      if (item.kind !== "user") continue;
+      for (const att of item.attachments) {
+        if (att.kind !== "image" || att.previewUrl || att.fileId.startsWith("pending-")) continue;
+        const itemId = item.id;
+        const fileId = att.fileId;
+        void api.files
+          .downloadUrl(fileId)
+          .then(({ url }) => {
+            setItems((prev) =>
+              prev.map((entry) =>
+                entry.kind === "user" && entry.id === itemId
+                  ? { ...entry, attachments: entry.attachments.map((a) => (a.fileId === fileId ? { ...a, previewUrl: url } : a)) }
+                  : entry,
+              ),
+            );
+          })
+          .catch(() => undefined);
+      }
+    }
+  }, []);
 
   // ---------- 初始加载 ----------
   useEffect(() => {
@@ -182,7 +224,11 @@ export function ChatWorkspace() {
           const transcript = await api.sessions
             .transcript(first.id)
             .catch(() => ({ items: [] as TranscriptItem[] }));
-          if (!cancelled) setItems(toItems(transcript.items));
+          if (!cancelled) {
+            const loaded = toItems(transcript.items);
+            setItems(loaded);
+            resolveImagePreviews(loaded);
+          }
         }
       } catch (error) {
         if (!cancelled) setNotice(error instanceof Error ? error.message : "加载失败");
@@ -234,7 +280,9 @@ export function ChatWorkspace() {
     setLoadingTranscript(true);
     try {
       const result = await api.sessions.transcript(sessionId);
-      setItems(toItems(result.items));
+      const loaded = toItems(result.items);
+      setItems(loaded);
+      resolveImagePreviews(loaded);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "会话记录加载失败");
     } finally {
@@ -265,6 +313,27 @@ export function ChatWorkspace() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [items, showPending]);
+
+  useEffect(
+    () => () => {
+      previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      previewUrlsRef.current.clear();
+    },
+    [],
+  );
+
+  function trackPreviewUrl(file: File): string | undefined {
+    if (!file.type.startsWith("image/")) return undefined;
+    const url = URL.createObjectURL(file);
+    previewUrlsRef.current.add(url);
+    return url;
+  }
+
+  function revokePreview(url: string | undefined) {
+    if (!url || !url.startsWith("blob:")) return;
+    URL.revokeObjectURL(url);
+    previewUrlsRef.current.delete(url);
+  }
 
   // ---------- 事件处理 ----------
   const handleServerEvent = useCallback((event: { type: string; runId?: string; data?: unknown }) => {
@@ -588,7 +657,7 @@ export function ChatWorkspace() {
         kind: "user",
         id: crypto.randomUUID(),
         text,
-        attachments: sentAttachments.map((attachment) => attachment.name),
+        attachments: sentAttachments.map((a) => ({ fileId: a.fileId, name: a.name, kind: a.kind, mime: a.mime, previewUrl: a.previewUrl })),
         steered: true,
       },
     ]);
@@ -666,7 +735,7 @@ export function ChatWorkspace() {
         kind: "user",
         id: crypto.randomUUID(),
         text,
-        attachments: sentAttachments.map((attachment) => attachment.name),
+        attachments: sentAttachments.map((a) => ({ fileId: a.fileId, name: a.name, kind: a.kind, mime: a.mime, previewUrl: a.previewUrl })),
       },
     ]);
     setRunning(true);
@@ -750,33 +819,71 @@ export function ChatWorkspace() {
   }
 
   // ---------- 附件 ----------
-  async function onPickFiles(list: FileList | null) {
-    if (!list || list.length === 0) return;
+  /**
+   * 选择文件与剪贴板粘贴共用的入队路径：先按本地文件生成预览并占位（图片立刻可见），
+   * 再逐个上传并以服务端文件替换占位；上传失败撤下占位并提示。发送按钮在上传期间禁用，
+   * 占位（pending-）附件不会被发出去。
+   */
+  async function addFiles(list: File[]) {
+    if (list.length === 0 || uploading) return;
     setUploading(true);
+    setNotice(null);
     try {
-      for (const file of Array.from(list)) {
+      for (const [index, file] of list.entries()) {
         if (file.size > 25 * 1024 * 1024) {
-          setNotice(`「${file.name}」超过 25MB`);
+          setNotice(`「${file.name || "粘贴的文件"}」超过 25MB`);
           continue;
         }
-        const node = await uploadFile(file);
+        const mime = file.type || "application/octet-stream";
+        const name = normalizeAttachmentName(file.name, mime, index);
+        const previewUrl = trackPreviewUrl(file);
+        const tempId = `pending-${crypto.randomUUID()}`;
         setAttachments((prev) => [
           ...prev,
-          {
-            fileId: node.id,
-            name: node.name,
-            mime: node.mime ?? file.type,
-            kind: (node.mime ?? file.type).startsWith("image/") ? "image" : "file",
-          },
+          { fileId: tempId, name, mime, kind: attachmentKind(mime), size: file.size, previewUrl },
         ]);
-        void refreshFiles();
+        try {
+          const node = await uploadFile(name === file.name ? file : new File([file], name, { type: file.type }));
+          const nodeMime = node.mime ?? mime;
+          setAttachments((prev) =>
+            prev.map((a) =>
+              a.fileId === tempId
+                ? { ...a, fileId: node.id, name: node.name, mime: nodeMime, kind: attachmentKind(nodeMime) }
+                : a,
+            ),
+          );
+          void refreshFiles();
+        } catch (error) {
+          revokePreview(previewUrl);
+          setAttachments((prev) => prev.filter((a) => a.fileId !== tempId));
+          setNotice(error instanceof Error ? error.message : "上传失败");
+        }
       }
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "上传失败");
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
+  }
+
+  function onPickFiles(list: FileList | null) {
+    if (list && list.length > 0) void addFiles(Array.from(list));
+  }
+
+  /** 输入框粘贴：剪贴板里有图片/文件时当作附件入队（纯文本粘贴保持原有行为）。 */
+  function onPasteClipboard(event: ReactClipboardEvent<HTMLTextAreaElement>) {
+    const files = clipboardFiles(event.clipboardData);
+    if (files.length === 0) return;
+    event.preventDefault();
+    if (uploading) {
+      setNotice("附件正在上传，请稍候再粘贴");
+      return;
+    }
+    void addFiles(files as File[]);
+  }
+
+  function removeAttachment(attachment: Attachment) {
+    revokePreview(attachment.previewUrl);
+    setAttachments((prev) => prev.filter((item) => item.fileId !== attachment.fileId));
   }
 
   // ---------- 目录树（文件夹 / 文件） ----------
@@ -941,15 +1048,43 @@ export function ChatWorkspace() {
                         )}
                         {item.text && <p className="whitespace-pre-wrap">{item.text}</p>}
                         {item.attachments.length > 0 && (
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            {item.attachments.map((name) => (
-                              <span
-                                key={name}
-                                className="rounded bg-white/70 px-2 py-0.5 text-[11px] text-slate-600"
-                              >
-                                📎 {name}
-                              </span>
-                            ))}
+                          <div className="mt-1.5 flex flex-wrap items-end gap-2">
+                            {item.attachments.map((att, attIndex) => {
+                              if (att.kind === "image" && att.previewUrl) {
+                                return (
+                                  <a
+                                    key={`${att.fileId}-${attIndex}`}
+                                    href={att.previewUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    title={att.name}
+                                    className="inline-block"
+                                  >
+                                    <img
+                                      src={att.previewUrl}
+                                      alt={att.name}
+                                      className="h-24 w-24 rounded-lg border border-white/60 object-cover"
+                                    />
+                                  </a>
+                                );
+                              }
+                              const parts = splitFileName(att.name);
+                              return (
+                                <span
+                                  key={`${att.fileId}-${attIndex}`}
+                                  title={att.name}
+                                  className="inline-flex max-w-56 items-center gap-1.5 rounded-lg bg-white/70 px-2 py-1 text-[11px] text-slate-600"
+                                >
+                                  <span aria-hidden="true">📄</span>
+                                  <span className="truncate">{parts.base}</span>
+                                  {parts.ext && (
+                                    <span className="shrink-0 rounded bg-brand-100 px-1 py-px text-[10px] font-medium text-brand-700">
+                                      {parts.ext}
+                                    </span>
+                                  )}
+                                </span>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -1041,25 +1176,66 @@ export function ChatWorkspace() {
         <footer className="border-t border-slate-100 p-4">
           <div className="mx-auto max-w-3xl">
             {attachments.length > 0 && (
-              <div className="mb-2 flex flex-wrap gap-1">
-                {attachments.map((attachment) => (
-                  <span
-                    key={attachment.fileId}
-                    className="flex items-center gap-1 rounded-lg bg-brand-50 px-2 py-1 text-xs text-slate-600"
-                  >
-                    📎 {attachment.name}
-                    <button
-                      onClick={() =>
-                        setAttachments((prev) =>
-                          prev.filter((item) => item.fileId !== attachment.fileId),
-                        )
-                      }
-                      className="text-slate-400 hover:text-red-500"
+              <div className="mb-2 flex flex-wrap gap-2">
+                {attachments.map((attachment) => {
+                  const parts = splitFileName(attachment.name);
+                  if (attachment.kind === "image" && attachment.previewUrl) {
+                    return (
+                      <span key={attachment.fileId} className="relative inline-flex flex-col gap-1">
+                        <span className="relative inline-block">
+                          <img
+                            src={attachment.previewUrl}
+                            alt={attachment.name}
+                            title={attachment.name}
+                            className="h-16 w-16 rounded-lg border border-slate-200 object-cover"
+                          />
+                          <button
+                            type="button"
+                            aria-label={`移除 ${attachment.name}`}
+                            title="移除附件"
+                            disabled={uploading}
+                            onClick={() => removeAttachment(attachment)}
+                            className="absolute -right-1.5 -top-1.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-slate-700 text-[11px] leading-none text-white shadow-sm transition hover:bg-red-500 disabled:opacity-50"
+                          >
+                            ×
+                          </button>
+                        </span>
+                        <span className="flex max-w-16 items-center gap-1 text-[10px] text-slate-400">
+                          <span className="truncate">{parts.base}</span>
+                          {parts.ext && <span className="shrink-0 font-medium text-brand-600">{parts.ext}</span>}
+                        </span>
+                      </span>
+                    );
+                  }
+                  return (
+                    <span
+                      key={attachment.fileId}
+                      className="flex items-center gap-1.5 rounded-lg bg-brand-50 py-1.5 pl-2.5 pr-1.5 text-xs text-slate-600"
+                      title={attachment.name}
                     >
-                      ×
-                    </button>
-                  </span>
-                ))}
+                      <span aria-hidden="true">📄</span>
+                      <span className="max-w-44 truncate">{parts.base}</span>
+                      {parts.ext && (
+                        <span className="shrink-0 rounded bg-white px-1 py-px text-[10px] font-semibold text-brand-700 ring-1 ring-brand-100">
+                          {parts.ext}
+                        </span>
+                      )}
+                      {attachment.size !== undefined && (
+                        <span className="shrink-0 text-[10px] text-slate-400">{formatBytes(attachment.size)}</span>
+                      )}
+                      <button
+                        type="button"
+                        aria-label={`移除 ${attachment.name}`}
+                        title="移除附件"
+                        disabled={uploading}
+                        onClick={() => removeAttachment(attachment)}
+                        className="shrink-0 rounded px-1 text-slate-400 transition hover:text-red-500 disabled:opacity-50"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  );
+                })}
               </div>
             )}
 
@@ -1084,6 +1260,7 @@ export function ChatWorkspace() {
                   rows={1}
                   value={input}
                   onChange={(event) => setInput(event.target.value)}
+                  onPaste={onPasteClipboard}
                   onKeyDown={(event) => {
                     // 输入法组合期（中文选词）的回车只确认候选词，不能当发送键：
                     // 否则会先把未上屏文本发出去并清空，随后上屏字符又写回输入框，看起来像“发送后没清空”。
@@ -1162,7 +1339,7 @@ export function ChatWorkspace() {
                     {mode === "plan" ? "只读规划，不会修改文件" : "可写执行"}
                   </span>
                 </div>
-                <span className="text-[11px] text-slate-400">图片 / PDF / Word 附件 · A2UI 交互</span>
+                <span className="text-[11px] text-slate-400">图片 / PDF / Word 附件 · 可粘贴图片 · A2UI 交互</span>
               </div>
             </div>
           </div>
