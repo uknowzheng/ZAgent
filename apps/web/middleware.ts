@@ -24,6 +24,10 @@ export async function middleware(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const path = request.nextUrl.pathname;
+
+  // 邮箱验证回跳由 Route Handler 自行换取 session，不能被登录重定向拦截。
+  if (path.startsWith("/auth/")) return response;
+
   const isAuthRoute = path.startsWith("/login") || path.startsWith("/register");
 
   if (!user && !isAuthRoute) {

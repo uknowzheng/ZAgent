@@ -1,13 +1,27 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { FileNode, Session } from "@zagent/shared/types";
+import type { ItemInstance } from "@headless-tree/core";
+import {
+  dragAndDropFeature,
+  hotkeysCoreFeature,
+  isOrderedDragTarget,
+  syncDataLoaderFeature,
+} from "@headless-tree/core";
+import { useTree } from "@headless-tree/react";
+import { ChevronDown, ChevronRight, X } from "lucide-react";
 import {
   buildTreeIndexes,
+  buildWorkspaceTreeLayout,
+  folderTreeKey,
   placementForSessionDrop,
-  type SessionDropPosition,
+  WORKSPACE_ROOT_KEY as ROOT_KEY,
+  type WorkspaceTreeEntry,
 } from "@/lib/tree";
+import { cn } from "@/lib/utils";
 import { LoadingLine, Spinner } from "@/components/ui/Loading";
+import { Button } from "@/components/ui/button";
 
 export interface SessionMoveInput {
   parentId: string | null;
@@ -38,9 +52,12 @@ interface WorkspaceTreeProps {
   busyFileIds?: ReadonlySet<string>;
 }
 
+/** Headless Tree 节点数据（虚拟根目录也使用同一结构）。 */
+type WorkspaceTreeItem = WorkspaceTreeEntry;
+
 /**
- * 工作区目录树：默认有一个根目录（虚拟节点，parent_id 为空的会话/文件夹即在根目录下）。
- * 工作区区只提供新建文件夹、新建会话；会话可拖拽到文件夹 / 根目录 / 另一会话上移动排序。
+ * 工作区目录树：基于 Headless Tree（WAI-ARIA 树 + 键盘导航 + 拖拽排序）。
+ * 根目录是虚拟节点，常驻显示在树顶部；会话可拖到文件夹 / 根目录或另一会话上下方移动排序。
  */
 export function WorkspaceTree(props: WorkspaceTreeProps) {
   const {
@@ -63,264 +80,422 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
   } = props;
 
   const indexes = useMemo(() => buildTreeIndexes(nodes, sessions), [nodes, sessions]);
-  const [draggedId, setDraggedId] = useState<string | null>(null);
-  const [dropKey, setDropKey] = useState<string | null>(null);
 
-  const isDragging = draggedId !== null;
+  const { dataById, childrenById } = useMemo(
+    () => buildWorkspaceTreeLayout(indexes),
+    [indexes],
+  );
 
-  function clearDrag() {
-    setDraggedId(null);
-    setDropKey(null);
-  }
+  const tree = useTree<WorkspaceTreeItem>({
+    rootItemId: ROOT_KEY,
+    initialState: {
+      expandedItems: [ROOT_KEY, ...Array.from(expandedIds).map(folderTreeKey)],
+    },
+    getItemName: (item) => item.getItemData()?.name ?? "未命名",
+    isItemFolder: (item) =>
+      item.getId() === ROOT_KEY || item.getItemData()?.kind === "folder",
+    dataLoader: {
+      getItem: (id) =>
+        dataById[id] ?? { kind: "file" as const, id, name: "未知节点" },
+      getChildren: (id) => childrenById.get(id) ?? [],
+    },
+    indent: 14,
+    canReorder: true,
+    canDrag: (items) =>
+      items.length > 0 && items.every((item) => item.getItemData()?.kind === "session"),
+    canDrop: (items, target) => {
+      if (!items.every((item) => item.getItemData()?.kind === "session")) return false;
+      // 文件夹 / 根目录用于移动，会话行用于插到该会话前后。
+      return target.item.isFolder() || target.item.getItemData()?.kind === "session";
+    },
+    onDrop: (items, target) => {
+      const dragged = items[0]?.getItemData();
+      if (dragged?.kind !== "session") return;
 
-  function positionFor(event: React.DragEvent, element: HTMLElement): SessionDropPosition {
-    const rect = element.getBoundingClientRect();
-    return event.clientY < rect.top + rect.height / 2 ? "before" : "after";
-  }
+      const targetData = target.item.getItemData();
+      const isRoot = target.item.getId() === ROOT_KEY;
+      const draggedId = dragged.session.id;
 
-  function handleSessionDrop(event: React.DragEvent, target: Session) {
-    event.preventDefault();
-    event.stopPropagation();
-    const dragged = draggedId ?? event.dataTransfer.getData("text/plain");
-    clearDrag();
-    if (!dragged || dragged === target.id) return;
-    const siblings = indexes.sessionsByParent.get(target.parentId) ?? [];
-    const position = positionFor(event, event.currentTarget as HTMLElement);
-    const placement = placementForSessionDrop(siblings, dragged, target.id, position);
-    onMoveSession(dragged, { parentId: target.parentId, ...placement });
-  }
+      // 直接落在会话行中部：移动到该会话之后（可跨文件夹移动）。
+      if (!isOrderedDragTarget(target) && targetData?.kind === "session" && targetData.session) {
+        if (targetData.session.id === draggedId) return;
+        const parentId = targetData.session.parentId ?? null;
+        const neighbors = indexes.sessionsByParent.get(parentId) ?? [];
+        const placement = placementForSessionDrop(
+          neighbors,
+          draggedId,
+          targetData.session.id,
+          "after",
+        );
+        onMoveSession(draggedId, { parentId, ...placement });
+        return;
+      }
 
-  function handleFolderDrop(event: React.DragEvent, folderId: string | null) {
-    event.preventDefault();
-    event.stopPropagation();
-    const dragged = draggedId ?? event.dataTransfer.getData("text/plain");
-    clearDrag();
-    if (!dragged) return;
-    onMoveSession(dragged, { parentId: folderId });
-  }
+      if (!isRoot && targetData?.kind !== "folder") return;
+      const parentId = isRoot ? null : (targetData?.id ?? null);
 
-  function renderLevel(parentId: string | null, depth: number): React.ReactNode {
-    const folders = indexes.foldersByParent.get(parentId) ?? [];
-    const levelSessions = indexes.sessionsByParent.get(parentId) ?? [];
-    const levelFiles = indexes.filesByParent.get(parentId) ?? [];
-    const indent = depth * 14;
+      if (!isOrderedDragTarget(target)) {
+        onMoveSession(draggedId, { parentId });
+        return;
+      }
 
-    return (
-      <div>
-        {folders.map((folder) => {
-          const expanded = expandedIds.has(folder.id);
-          const isDropTarget = dropKey === `f:${folder.id}`;
-          return (
-            <div key={folder.id}>
-              <div
-                className={`group flex items-center gap-1 rounded-md px-1.5 py-1 text-sm ${
-                  isDropTarget ? "bg-brand-100 ring-1 ring-brand-400" : "hover:bg-white"
-                }`}
-                style={{ marginLeft: indent }}
-                onDragOver={(event) => {
-                  if (!isDragging) return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setDropKey(`f:${folder.id}`);
-                }}
-                onDragLeave={() => setDropKey((prev) => (prev === `f:${folder.id}` ? null : prev))}
-                onDrop={(event) => handleFolderDrop(event, folder.id)}
-              >
-                <button
-                  className="w-4 shrink-0 text-[10px] text-slate-400"
-                  onClick={() => onToggleExpanded(folder.id)}
-                  title={expanded ? "折叠" : "展开"}
-                >
-                  {expanded ? "▾" : "▸"}
-                </button>
-                <button
-                  className="min-w-0 flex-1 truncate text-left text-slate-700"
-                  onClick={() => onToggleExpanded(folder.id)}
-                  title={folder.name}
-                >
-                  📁 {folder.name}
-                </button>
-                <span className="hidden shrink-0 items-center gap-1 text-[11px] text-brand-600 group-hover:flex">
-                  <button onClick={() => onCreateSession(folder.id)} title="在此新建会话">+会话</button>
-                  <button onClick={() => onCreateFolder(folder.id)} title="在此新建文件夹">+夹</button>
-                  {busyFileIds?.has(folder.id) ? (
-                    <Spinner className="h-3 w-3 text-red-400" />
-                  ) : (
-                    <button
-                      className="text-slate-400 hover:text-red-500"
-                      onClick={() => onDeleteFile(folder)}
-                      title="删除文件夹（会话将回到根目录）"
-                    >
-                      ×
-                    </button>
-                  )}
-                </span>
-              </div>
-              {expanded && (
-                <div className="border-l border-slate-100">{renderLevel(folder.id, depth + 1)}</div>
-              )}
-            </div>
-          );
-        })}
+      // 平铺子节点里找到插入点前后的最近会话，换算成 beforeId / afterId。
+      const siblingKeys = childrenById.get(target.item.getId()) ?? [];
+      const insertAt = Math.max(0, Math.min(target.childIndex ?? siblingKeys.length, siblingKeys.length));
+      let beforeId: string | undefined;
+      let afterId: string | undefined;
+      for (let i = insertAt; i < siblingKeys.length; i += 1) {
+        const key = siblingKeys[i];
+        if (key?.startsWith("s:")) {
+          beforeId = key.slice(2);
+          break;
+        }
+      }
+      if (!beforeId) {
+        for (let i = insertAt - 1; i >= 0; i -= 1) {
+          const key = siblingKeys[i];
+          if (key?.startsWith("s:")) {
+            afterId = key.slice(2);
+            break;
+          }
+        }
+      }
 
-        {levelSessions.map((session) => {
-          const isActive = session.id === activeSessionId;
-          const before = dropKey === `s:${session.id}:before`;
-          const after = dropKey === `s:${session.id}:after`;
-          return (
-            <div key={session.id} style={{ marginLeft: indent }}>
-              <div className={`h-0.5 rounded ${before ? "bg-brand-500" : "bg-transparent"}`} />
-              <div
-                draggable
-                onDragStart={(event) => {
-                  setDraggedId(session.id);
-                  event.dataTransfer.setData("text/plain", session.id);
-                  event.dataTransfer.effectAllowed = "move";
-                }}
-                onDragEnd={clearDrag}
-                onDragOver={(event) => {
-                  if (!isDragging || draggedId === session.id) return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  const position = positionFor(event, event.currentTarget as HTMLElement);
-                  setDropKey(`s:${session.id}:${position}`);
-                }}
-                onDrop={(event) => handleSessionDrop(event, session)}
-                className={`group flex cursor-grab items-center gap-1 rounded-md px-1.5 py-1 text-sm active:cursor-grabbing ${
-                  isActive
-                    ? "bg-white font-medium text-slate-800 shadow-sm"
-                    : "text-slate-600 hover:bg-white"
-                } ${draggedId === session.id ? "opacity-40" : ""}`}
-                title="拖拽可移动到文件夹或调整顺序"
-              >
-                {movingSessionId === session.id ||
-                busySessionIds?.has(session.id) ? (
-                  <Spinner className="h-3 w-3 shrink-0 text-brand-600" />
-                ) : (
-                  <span className="shrink-0 text-xs">💬</span>
-                )}
-                <button
-                  className="min-w-0 flex-1 truncate text-left disabled:opacity-60"
-                  onClick={() => onSelectSession(session)}
-                  disabled={
-                    movingSessionId === session.id || busySessionIds?.has(session.id)
-                  }
-                  title={session.title}
-                >
-                  {session.title}
-                </button>
-                {session.mode === "plan" && (
-                  <span className="shrink-0 rounded bg-slate-100 px-1 text-[10px] text-slate-400">plan</span>
-                )}
-                {busySessionIds?.has(session.id) ? (
-                  <Spinner className="h-3 w-3 shrink-0 text-red-400" />
-                ) : (
-                  <button
-                    className="hidden shrink-0 text-xs text-slate-400 hover:text-red-500 group-hover:block"
-                    onClick={() => onDeleteSession(session)}
-                    title="删除会话"
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-              <div className={`h-0.5 rounded ${after ? "bg-brand-500" : "bg-transparent"}`} />
-            </div>
-          );
-        })}
+      const neighbors = indexes.sessionsByParent.get(parentId) ?? [];
+      if (beforeId || afterId) {
+        const placement = placementForSessionDrop(
+          neighbors,
+          draggedId,
+          (beforeId ?? afterId)!,
+          beforeId ? "before" : "after",
+        );
+        onMoveSession(draggedId, { parentId, ...placement });
+      } else {
+        onMoveSession(draggedId, { parentId });
+      }
+    },
+    onPrimaryAction: (item) => {
+      const data = item.getItemData();
+      if (!data) return;
+      if (data.kind === "session" && data.session) {
+        // 移动 / 删除中的会话不接受点击，避免和行内 loading 冲突。
+        if (movingSessionId === data.session.id || busySessionIds?.has(data.session.id)) return;
+        onSelectSession(data.session);
+      } else if (data.kind === "file" && data.node) {
+        if (busyFileIds?.has(data.node.id)) return;
+        onDownloadFile(data.node);
+      } else if (data.kind === "folder" && item.getId() !== ROOT_KEY) {
+        onToggleExpanded(data.id);
+      }
+    },
+    features: [syncDataLoaderFeature, hotkeysCoreFeature, dragAndDropFeature],
+  });
 
-        {levelFiles.map((node) => (
-          <div
-            key={node.id}
-            className="group flex items-center gap-1 rounded-md px-1.5 py-1 text-sm hover:bg-white"
-            style={{ marginLeft: indent }}
-          >
-            {busyFileIds?.has(node.id) ? (
-              <Spinner className="h-3 w-3 shrink-0 text-brand-600" />
-            ) : (
-              <span className="shrink-0 text-xs">📄</span>
-            )}
-            <button
-              className="min-w-0 flex-1 truncate text-left text-slate-600 disabled:opacity-60"
-              onClick={() => onDownloadFile(node)}
-              disabled={busyFileIds?.has(node.id)}
-              title={`${node.name}（点击下载）`}
-            >
-              {node.name}
-            </button>
-            {busyFileIds?.has(node.id) ? (
-              <Spinner className="h-3 w-3 shrink-0 text-red-400" />
-            ) : (
-              <button
-                className="hidden shrink-0 text-xs text-slate-400 hover:text-red-500 group-hover:block"
-                onClick={() => onDeleteFile(node)}
-                title="删除"
-              >
-                ×
-              </button>
-            )}
-          </div>
-        ))}
+  // useTree 的实例引用不参与依赖，避免内部状态更新造成循环。
+  const treeRef = useRef(tree);
+  treeRef.current = tree;
 
-        {folders.length === 0 && levelSessions.length === 0 && levelFiles.length === 0 && (
-          <p className="px-2 py-1 text-[11px] text-slate-400" style={{ marginLeft: indent }}>
-            {parentId === null ? "空目录 · 把会话拖到这里，或新建" : "空文件夹"}
-          </p>
-        )}
-      </div>
-    );
+  // 数据变化后重建树，保证新增 / 删除 / 移动的节点立即出现。
+  useEffect(() => {
+    treeRef.current.rebuildTree();
+  }, [dataById, childrenById]);
+
+  // 外部展开状态（选中会话自动展开祖先链）同步进树；根节点始终保持展开。
+  useEffect(() => {
+    const current = treeRef.current;
+    const root = current.getItemInstance(ROOT_KEY);
+    if (!root.isExpanded()) root.expand();
+
+    for (const folder of indexes.folderById.values()) {
+      const item = current.getItemInstance(folderTreeKey(folder.id));
+      const shouldExpand = expandedIds.has(folder.id);
+      if (shouldExpand && !item.isExpanded()) item.expand();
+      if (!shouldExpand && item.isExpanded()) item.collapse();
+    }
+  }, [expandedIds, indexes, dataById]);
+
+  const items = tree.getItems().filter((item) => item.getId() !== ROOT_KEY);
+  const dragTargetId = tree.getDragTarget()?.item.getId() ?? null;
+  const dragging = Boolean(tree.getState().dnd?.draggedItems?.length);
+  const rootActive = dragTargetId === ROOT_KEY;
+
+  function toggleFolder(item: ItemInstance<WorkspaceTreeItem>, folderId: string) {
+    if (item.isExpanded()) item.collapse();
+    else item.expand();
+    onToggleExpanded(folderId);
   }
 
   return (
     <div
-      className="min-h-0 flex-1 overflow-y-auto px-2 pb-3"
-      onDragOver={(event) => {
-        if (!isDragging) return;
-        if (event.target === event.currentTarget) {
-          event.preventDefault();
-          setDropKey("root");
-        }
-      }}
-      onDragLeave={(event) => {
-        if (event.target === event.currentTarget) setDropKey(null);
-      }}
-      onDrop={(event) => {
-        if (event.target === event.currentTarget) handleFolderDrop(event, null);
-      }}
+      {...tree.getContainerProps("工作区目录")}
+      className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-3"
     >
-      {/* 默认根目录：任何工作区都存在，拖放、新建会话/文件夹都可落到这里 */}
+      {/* 虚拟根目录：常驻节点，新建入口只在这里和文件夹行上出现 */}
       <div
-        className={`group flex items-center gap-1 rounded-md px-1.5 py-1 text-sm ${
-          dropKey === "root" ? "bg-brand-100 ring-1 ring-brand-400" : "hover:bg-white"
-        }`}
+        className={cn(
+          "group flex items-center gap-1 rounded-md px-1.5 py-1 text-sm transition",
+          rootActive
+            ? "bg-brand-100 ring-1 ring-brand-400"
+            : "hover:bg-white",
+        )}
         title="根目录"
-        onDragOver={(event) => {
-          if (!isDragging) return;
-          event.preventDefault();
-          event.stopPropagation();
-          setDropKey("root");
-        }}
-        onDragLeave={() => setDropKey((prev) => (prev === "root" ? null : prev))}
-        onDrop={(event) => handleFolderDrop(event, null)}
       >
         <span className="w-4 shrink-0 text-[10px] text-slate-400">▾</span>
         <span className="min-w-0 flex-1 truncate text-left font-medium text-slate-700">
           📁 根目录
         </span>
-        <span className="hidden shrink-0 items-center gap-1 text-[11px] text-brand-600 group-hover:flex">
-          <button onClick={() => onCreateSession(null)} title="在根目录新建会话">+会话</button>
-          <button onClick={() => onCreateFolder(null)} title="在根目录新建文件夹">+夹</button>
+        <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex">
+          <Button
+            variant="ghost"
+            size="xs"
+            className="h-6 px-1.5 text-[11px] text-brand-600"
+            onClick={() => onCreateSession(null)}
+            title="在根目录新建会话"
+          >
+            +会话
+          </Button>
+          <Button
+            variant="ghost"
+            size="xs"
+            className="h-6 px-1.5 text-[11px] text-brand-600"
+            onClick={() => onCreateFolder(null)}
+            title="在根目录新建文件夹"
+          >
+            +夹
+          </Button>
         </span>
       </div>
+
       {loading && (
         <div className="px-2 py-2">
           <LoadingLine text="加载目录…" className="text-xs" />
         </div>
       )}
-      <div className="border-l border-slate-100">{renderLevel(null, 1)}</div>
-      {isDragging && (
-        <p className="px-2 pt-1 text-[11px] text-slate-400">拖到文件夹、会话或根目录上放下即可移动 / 排序，拖到空白处回到根目录末尾</p>
+
+      <div className="border-l border-slate-100">
+        {items.map((item) => {
+          const data = item.getItemData();
+          if (!data) return null;
+
+          const depth = item.getItemMeta().level;
+          const indent = { paddingLeft: `${depth * 14 + 6}px` };
+          const isDropTarget = dragTargetId === item.getId();
+          const above = item.isDragTargetAbove();
+          const below = item.isDragTargetBelow();
+
+          if (data.kind === "folder" && data.node) {
+            const folder = data.node;
+            const expanded = item.isExpanded();
+            return (
+              <div key={item.getId()} className="relative">
+                {above && <div className="absolute inset-x-1 top-0 h-0.5 rounded bg-brand-500" />}
+                <div
+                  {...item.getProps()}
+                  style={indent}
+                  className={cn(
+                    "group flex items-center gap-1 rounded-md py-1 pr-1.5 text-sm outline-none transition",
+                    "focus-visible:ring-2 focus-visible:ring-ring/60",
+                    isDropTarget
+                      ? "bg-brand-100 ring-1 ring-brand-400"
+                      : "hover:bg-white",
+                  )}
+                  title={folder.name}
+                >
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-5 w-5 shrink-0 text-slate-400"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      toggleFolder(item, folder.id);
+                    }}
+                    aria-label={expanded ? "折叠文件夹" : "展开文件夹"}
+                  >
+                    {expanded ? (
+                      <ChevronDown className="size-3" />
+                    ) : (
+                      <ChevronRight className="size-3" />
+                    )}
+                  </Button>
+                  <span className="min-w-0 flex-1 truncate text-left text-slate-700">
+                    📁 {folder.name}
+                  </span>
+                  <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex">
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="h-6 px-1.5 text-[11px] text-brand-600"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onCreateSession(folder.id);
+                      }}
+                      title="在此新建会话"
+                    >
+                      +会话
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="h-6 px-1.5 text-[11px] text-brand-600"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onCreateFolder(folder.id);
+                      }}
+                      title="在此新建文件夹"
+                    >
+                      +夹
+                    </Button>
+                    {busyFileIds?.has(folder.id) ? (
+                      <Spinner className="h-3 w-3 text-red-400" />
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-5 w-5 text-slate-400 hover:text-red-500"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onDeleteFile(folder);
+                        }}
+                        title="删除文件夹（会话将回到根目录）"
+                        aria-label="删除文件夹"
+                      >
+                        <X className="size-3" />
+                      </Button>
+                    )}
+                  </span>
+                </div>
+                {below && (
+                  <div className="absolute inset-x-1 bottom-0 h-0.5 rounded bg-brand-500" />
+                )}
+              </div>
+            );
+          }
+
+          if (data.kind === "session" && data.session) {
+            const session = data.session;
+            const isActive = session.id === activeSessionId;
+            const busy = movingSessionId === session.id || busySessionIds?.has(session.id);
+            return (
+              <div key={item.getId()} className="relative">
+                {above && <div className="absolute inset-x-1 top-0 h-0.5 rounded bg-brand-500" />}
+                <div
+                  {...item.getProps()}
+                  aria-current={isActive ? "true" : undefined}
+                  style={indent}
+                  className={cn(
+                    "group flex cursor-grab items-center gap-1 rounded-md py-1 pr-1.5 text-sm outline-none transition active:cursor-grabbing",
+                    "focus-visible:ring-2 focus-visible:ring-ring/60",
+                    isDropTarget && "ring-1 ring-brand-300",
+                    isActive
+                      ? "bg-white font-medium text-slate-800 shadow-sm"
+                      : "text-slate-600 hover:bg-white",
+                  )}
+                  title="拖拽可移动到文件夹或调整顺序"
+                >
+                  {busy ? (
+                    <Spinner className="h-3 w-3 shrink-0 text-brand-600" />
+                  ) : (
+                    <span className="w-3 shrink-0 text-xs">💬</span>
+                  )}
+                  <span className="min-w-0 flex-1 truncate text-left">{session.title}</span>
+                  {session.mode === "plan" && (
+                    <span className="shrink-0 rounded bg-slate-100 px-1 text-[10px] text-slate-400">
+                      plan
+                    </span>
+                  )}
+                  {busySessionIds?.has(session.id) ? (
+                    <Spinner className="h-3 w-3 shrink-0 text-red-400" />
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="hidden h-5 w-5 shrink-0 text-slate-400 hover:text-red-500 group-hover:flex"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onDeleteSession(session);
+                      }}
+                      title="删除会话"
+                      aria-label="删除会话"
+                    >
+                      <X className="size-3" />
+                    </Button>
+                  )}
+                </div>
+                {below && (
+                  <div className="absolute inset-x-1 bottom-0 h-0.5 rounded bg-brand-500" />
+                )}
+              </div>
+            );
+          }
+
+          if (data.kind === "file" && data.node) {
+            const file = data.node;
+            return (
+              <div key={item.getId()} className="relative">
+                {above && <div className="absolute inset-x-1 top-0 h-0.5 rounded bg-brand-500" />}
+                <div
+                  {...item.getProps()}
+                  style={indent}
+                  className={cn(
+                    "group flex items-center gap-1 rounded-md py-1 pr-1.5 text-sm outline-none transition hover:bg-white",
+                    "focus-visible:ring-2 focus-visible:ring-ring/60",
+                    isDropTarget && "ring-1 ring-brand-300",
+                  )}
+                  title={`${file.name}（点击下载）`}
+                >
+                  {busyFileIds?.has(file.id) ? (
+                    <Spinner className="h-3 w-3 shrink-0 text-brand-600" />
+                  ) : (
+                    <span className="w-3 shrink-0 text-xs">📄</span>
+                  )}
+                  <span className="min-w-0 flex-1 truncate text-left text-slate-600">
+                    {file.name}
+                  </span>
+                  {busyFileIds?.has(file.id) ? (
+                    <Spinner className="h-3 w-3 shrink-0 text-red-400" />
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="hidden h-5 w-5 shrink-0 text-slate-400 hover:text-red-500 group-hover:flex"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onDeleteFile(file);
+                      }}
+                      title="删除"
+                      aria-label="删除文件"
+                    >
+                      <X className="size-3" />
+                    </Button>
+                  )}
+                </div>
+                {below && (
+                  <div className="absolute inset-x-1 bottom-0 h-0.5 rounded bg-brand-500" />
+                )}
+              </div>
+            );
+          }
+
+          return null;
+        })}
+      </div>
+
+      {!loading && items.length === 0 && (
+        <p className="px-2 py-1 text-[11px] text-slate-400">
+          空目录 · 把会话拖到这里，或新建
+        </p>
       )}
+
+      {dragging && (
+        <p className="px-2 pt-1 text-[11px] text-slate-400">
+          拖到文件夹、会话上下方或根目录即可移动 / 排序
+        </p>
+      )}
+
+      <div
+        style={tree.getDragLineStyle()}
+        className="pointer-events-none absolute z-10 h-0.5 rounded bg-brand-500"
+      />
     </div>
   );
 }

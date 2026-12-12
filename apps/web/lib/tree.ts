@@ -95,3 +95,77 @@ export function placementForSessionDrop(
   const next = targetIndex < rest.length - 1 ? rest[targetIndex + 1] : undefined;
   return next ? { beforeId: next.id } : { afterId: target.id };
 }
+
+/** 目录树里虚拟根节点的 id（不在数据库中存在）。 */
+export const WORKSPACE_ROOT_KEY = "__workspace_root__";
+export const folderTreeKey = (id: string) => `f:${id}`;
+export const sessionTreeKey = (id: string) => `s:${id}`;
+export const fileTreeKey = (id: string) => `d:${id}`;
+
+export type WorkspaceTreeEntry =
+  | { kind: "folder"; id: string; name: string; node?: FileNode }
+  | { kind: "session"; id: string; name: string; session: Session }
+  | { kind: "file"; id: string; name: string; node?: FileNode };
+
+export interface WorkspaceTreeLayout {
+  /** 树节点 id（带 f:/s:/d: 前缀）→ 渲染数据。 */
+  dataById: Record<string, WorkspaceTreeEntry>;
+  /** 树节点 id → 子节点 id 列表；虚拟根目录用 ROOT_KEY。 */
+  childrenById: Map<string, string[]>;
+}
+
+/**
+ * 把按 parentId 分组的索引展开成 Headless Tree 需要的扁平映射。
+ * 关键点：文件夹的子节点 key 必须带 f: 前缀，与 item id 保持一致。
+ */
+export function buildWorkspaceTreeLayout(indexes: TreeIndexes): WorkspaceTreeLayout {
+  const dataById: Record<string, WorkspaceTreeEntry> = {
+    [WORKSPACE_ROOT_KEY]: { kind: "folder", id: WORKSPACE_ROOT_KEY, name: "根目录" },
+  };
+  const childrenById = new Map<string, string[]>();
+
+  function registerLevel(parentId: string | null) {
+    const parentKey = parentId ? folderTreeKey(parentId) : WORKSPACE_ROOT_KEY;
+    const folders = indexes.foldersByParent.get(parentId) ?? [];
+    const sessions = indexes.sessionsByParent.get(parentId) ?? [];
+    const files = indexes.filesByParent.get(parentId) ?? [];
+
+    for (const folder of folders) {
+      dataById[folderTreeKey(folder.id)] = {
+        kind: "folder",
+        id: folder.id,
+        name: folder.name,
+        node: folder,
+      };
+    }
+    for (const session of sessions) {
+      dataById[sessionTreeKey(session.id)] = {
+        kind: "session",
+        id: session.id,
+        name: session.title,
+        session,
+      };
+    }
+    for (const file of files) {
+      dataById[fileTreeKey(file.id)] = {
+        kind: "file",
+        id: file.id,
+        name: file.name,
+        node: file,
+      };
+    }
+
+    childrenById.set(parentKey, [
+      ...folders.map((folder) => folderTreeKey(folder.id)),
+      ...sessions.map((session) => sessionTreeKey(session.id)),
+      ...files.map((file) => fileTreeKey(file.id)),
+    ]);
+  }
+
+  registerLevel(null);
+  for (const folderList of indexes.foldersByParent.values()) {
+    for (const folder of folderList) registerLevel(folder.id);
+  }
+
+  return { dataById, childrenById };
+}

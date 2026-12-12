@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FileNode, Session } from "@zagent/shared/types";
-import { ancestorFolderIds, buildTreeIndexes, folderPath, placementForSessionDrop } from "./tree";
+import { ancestorFolderIds, buildTreeIndexes, buildWorkspaceTreeLayout, fileTreeKey, folderPath, folderTreeKey, placementForSessionDrop, sessionTreeKey, WORKSPACE_ROOT_KEY } from "./tree";
 
 function folder(id: string, parentId: string | null, name = id): FileNode {
   return {
@@ -86,6 +86,52 @@ describe("folderPath", () => {
     const indexes = buildTreeIndexes([folder("a", null, "A"), folder("b", "a", "B")], []);
     expect(folderPath(indexes, "b").map((n) => n.name)).toEqual(["A", "B"]);
     expect(folderPath(indexes, null)).toEqual([]);
+  });
+});
+
+describe("buildWorkspaceTreeLayout", () => {
+  it("always registers the virtual root", () => {
+    const layout = buildWorkspaceTreeLayout(buildTreeIndexes([], []));
+    expect(layout.dataById[WORKSPACE_ROOT_KEY]).toEqual({
+      kind: "folder",
+      id: WORKSPACE_ROOT_KEY,
+      name: "根目录",
+    });
+    expect(layout.childrenById.get(WORKSPACE_ROOT_KEY)).toEqual([]);
+  });
+
+  it("orders folders, sessions then files under the same parent", () => {
+    const layout = buildWorkspaceTreeLayout(
+      buildTreeIndexes(
+        [folder("f1", null), file("doc", null)],
+        [session("s1", null)],
+      ),
+    );
+    expect(layout.childrenById.get(WORKSPACE_ROOT_KEY)).toEqual([
+      folderTreeKey("f1"),
+      sessionTreeKey("s1"),
+      fileTreeKey("doc"),
+    ]);
+  });
+
+  it("keys nested folder children with the same f: prefix as the item id", () => {
+    const layout = buildWorkspaceTreeLayout(
+      buildTreeIndexes(
+        [folder("parent", null), folder("child", "parent")],
+        [session("nested", "parent")],
+      ),
+    );
+    // 回归：文件夹子节点必须挂在 f:<id> 下，否则树展开后看不到子节点。
+    expect(layout.childrenById.get(folderTreeKey("parent"))).toEqual([
+      folderTreeKey("child"),
+      sessionTreeKey("nested"),
+    ]);
+    expect(layout.childrenById.get("parent")).toBeUndefined();
+    expect(layout.dataById[sessionTreeKey("nested")]).toMatchObject({
+      kind: "session",
+      id: "nested",
+      name: "nested",
+    });
   });
 });
 
