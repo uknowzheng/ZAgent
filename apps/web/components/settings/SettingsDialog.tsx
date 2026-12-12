@@ -17,6 +17,7 @@ import { WorkspacePanel } from "./panels/WorkspacePanel";
 import { OAuthPanel } from "./panels/OAuthPanel";
 import { SkillsPanel } from "./panels/SkillsPanel";
 import { McpPanel } from "./panels/McpPanel";
+import { ModelLoginPanel } from "./panels/ModelLoginPanel";
 import { AgentsPanel } from "./panels/AgentsPanel";
 import { DevPanel } from "./panels/DevPanel";
 import { LoadingLine } from "@/components/ui/Loading";
@@ -203,7 +204,7 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
                 {notice}
               </Notice>
             )}
-            {loading && effectiveSection !== "skills" && effectiveSection !== "mcp" && effectiveSection !== "agents" ? (
+            {loading && effectiveSection !== "skills" && effectiveSection !== "mcp" && effectiveSection !== "agents" && effectiveSection !== "model-auth" ? (
               <LoadingLine />
             ) : (
               <>
@@ -218,6 +219,7 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
                 )}
                 {effectiveSection === "skills" && <SkillsPanel />}
                 {effectiveSection === "mcp" && <McpPanel />}
+                {effectiveSection === "model-auth" && <ModelLoginPanel />}
                 {effectiveSection === "agents" && <AgentsPanel />}
                 {effectiveSection === "dev" && <DevPanel onNavigate={onClose} />}
               </>

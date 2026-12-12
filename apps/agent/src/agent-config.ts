@@ -103,13 +103,23 @@ export async function loadSubAgentNames(
   }
 }
 
-/** 用户在设置里填的模型名 → 运行时模型引用；带 / 为完整 id（走 OpenRouter），裸名补 openai/ 前缀。 */
+/**
+ * 用户在设置里填的模型名 → 运行时模型引用。
+ * 规范引用 "provider::modelId"（「模型登录」目录模型）直接拆分；
+ * 旧值：带 / 为完整 id（走 OpenRouter），裸名补 openai/ 前缀。
+ */
 export function resolveConfigModel(
   env: Env,
   model: string | null | undefined,
 ): { provider: string; modelId: string } | undefined {
   const trimmed = model?.trim();
   if (!trimmed) return undefined;
+  const separator = trimmed.indexOf("::");
+  if (separator > 0) {
+    const provider = trimmed.slice(0, separator).trim();
+    const modelId = trimmed.slice(separator + 2).trim();
+    if (provider && modelId) return { provider, modelId };
+  }
   if (env.OPENROUTER_API_KEY) {
     return {
       provider: "openrouter",

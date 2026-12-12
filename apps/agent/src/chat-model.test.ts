@@ -14,6 +14,19 @@ function fakeModels(available: Array<readonly [string, string]>): Models {
 }
 
 describe("getChatModel", () => {
+  it("resolves canonical provider::model refs exactly", () => {
+    const models = fakeModels([
+      ["anthropic", "claude-sonnet-4-5"],
+      ["openrouter", "gpt-4.1-mini"],
+    ]);
+    expect(getChatModel(models, "anthropic::claude-sonnet-4-5")).toMatchObject({
+      provider: "anthropic",
+      id: "claude-sonnet-4-5",
+    });
+    // canonical miss does not fall back to legacy candidates by accident
+    expect(getChatModel(models, "anthropic::missing-model")).toBeUndefined();
+  });
+
   it("prefers the full OpenRouter id when given", () => {
     const models = fakeModels([["openrouter", "anthropic/claude-sonnet-4"]]);
     expect(getChatModel(models, "anthropic/claude-sonnet-4")).toMatchObject({

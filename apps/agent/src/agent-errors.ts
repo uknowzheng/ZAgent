@@ -51,9 +51,19 @@ export function describeAgentError(raw: string): string {
     );
   }
 
+  // 网页登录（OAuth）凭据刷新失败：多半是订阅登录已过期，需要重新走官方登录
+  if (/oauth refresh failed|invalid_grant|token.*expired|refresh.*token.*(invalid|expired)/i.test(text)) {
+    return "网页登录的凭据已失效或过期，请到「设置 → 模型登录」对该服务重新登录后再试。";
+  }
+
+  // Provider 未登录 / 未注册（pi-ai: "Provider is not configured: x" / "Unknown provider: x"）
+  if (/not configured|unknown provider|no api key|api key.*(missing|not configured|required)|no credentials/i.test(text)) {
+    return "该模型所属服务尚未登录。请先到「设置 → 模型登录」用 API Key 或官方网页登录该服务，再在「Agent 设置」里选择它的模型。";
+  }
+
   // 密钥无效
   if (/401|incorrect api key|invalid api key|unauthorized/i.test(text)) {
-    return "模型 API 密钥无效（401），请检查 apps/agent/.dev.vars 里的 OPENROUTER_API_KEY / OPENAI_API_KEY。";
+    return "模型 API 密钥无效（401）。若是平台默认密钥，请检查 apps/agent/.dev.vars；若是个人 API Key，请到「设置 → 模型登录」重新保存。";
   }
 
   // 模型不在目录里（自定义填错、或下拉之外的冷门模型未被静态目录收录）

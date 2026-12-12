@@ -9,6 +9,7 @@ export type SettingsSectionId =
   | "oauth"
   | "skills"
   | "mcp"
+  | "model-auth"
   | "agents"
   | "dev";
 
@@ -28,6 +29,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "oauth", label: "第三方授权", icon: "🔗", group: "通用", description: "GitHub / 飞书连接" },
   { id: "skills", label: "Skills", icon: "🧩", group: "Agent 与扩展", description: "声明式工作流配置" },
   { id: "mcp", label: "MCP Server", icon: "🔌", group: "Agent 与扩展", description: "HTTP / SSE MCP 服务" },
+  { id: "model-auth", label: "模型登录", icon: "🔐", group: "Agent 与扩展", description: "pi-ai 全部 Provider 的 API Key 与官方网页登录" },
   { id: "agents", label: "Agent 设置", icon: "🤖", group: "Agent 与扩展", description: "Agent 列表：主 Agent 与子 Agent 的人设、模型与工具" },
   { id: "dev", label: "开发面板", icon: "🛠️", group: "开发", description: "Token 用量与工具 trace", devOnly: true },
 ];

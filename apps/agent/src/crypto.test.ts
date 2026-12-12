@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Env } from "./env.js";
-import { decryptSecret } from "./crypto.js";
+import { decryptSecret, encryptSecret } from "./crypto.js";
 
 const KEY_BYTES = new TextEncoder().encode("0123456789abcdef0123456789abcdef"); // 32 bytes
 const KEY_B64 = btoa(String.fromCharCode(...KEY_BYTES));
@@ -56,5 +56,11 @@ describe("decryptSecret (agent side)", () => {
     const payload = await encryptLikeWebBff("top-secret", KEY_BYTES);
     const otherKey = btoa(String.fromCharCode(...new TextEncoder().encode("f".repeat(32))));
     await expect(decryptSecret(envWithKey(otherKey), payload)).rejects.toThrow();
+  });
+
+  it("encryptSecret output decrypts back (OAuth refresh write path)", async () => {
+    const credential = JSON.stringify({ type: "oauth", access: "a", refresh: "r", expires: 1 });
+    const payload = await encryptSecret(envWithKey(KEY_B64), credential);
+    await expect(decryptSecret(envWithKey(KEY_B64), payload)).resolves.toBe(credential);
   });
 });

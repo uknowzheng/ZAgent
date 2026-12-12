@@ -1,6 +1,8 @@
-import { createModels } from "@earendil-works/pi-ai/models";
+import { createModels, type MutableModels, type Provider } from "@earendil-works/pi-ai/models";
+import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import type { CredentialStore } from "@earendil-works/pi-ai";
 import {
   DEFAULT_OPENAI_MODEL,
   DEFAULT_OPENROUTER_MODEL,
@@ -17,7 +19,7 @@ import { createSubagentExtension } from "./tools/subagent.js";
 import { todoExtension } from "./tools/todo.js";
 import { createUiExtension } from "./tools/ui.js";
 
-export function buildModels(env: Env) {
+export function buildModels(env: Env, credentials?: CredentialStore): MutableModels {
   // pi-ai 的 provider 从 process.env 读取密钥；Workers 的 nodejs_compat 下 process.env 可写。
   const processLike = (globalThis as { process?: { env?: Record<string, string | undefined> } })
     .process;
@@ -30,12 +32,36 @@ export function buildModels(env: Env) {
     }
   }
 
-  const models = createModels();
+  const models = createModels(credentials ? { credentials } : undefined);
   models.setProvider(openaiProvider());
   // 补注册免费模型（静态目录没有 :free 条目）并封顶付费模型 maxTokens，防 402 预扣爆表。
-  if (env.OPENROUTER_API_KEY)
-    models.setProvider(withFreeOpenRouterModels(openrouterProvider()));
+  // 注册不再依赖 env 密钥：用户在「模型登录」保存的 OpenRouter 凭据同样走这里；
+  // 无任何凭据时 getAuth 返回 undefined，由上层报友好的「未登录」错误。
+  models.setProvider(withFreeOpenRouterModels(openrouterProvider()));
   return models;
+}
+
+/** pi-ai 全部内置 Provider 的工厂结果只构造一次（进程级），按 id 分发注册。 */
+let cachedBuiltinProviders: Provider[] | undefined;
+function builtinProviderById(providerId: string): Provider | undefined {
+  if (!cachedBuiltinProviders) cachedBuiltinProviders = builtinProviders();
+  return cachedBuiltinProviders.find((provider) => provider.id === providerId);
+}
+
+/**
+ * 按需把某 Provider 注册进 Models（用户登录过的才注册，避免全量注册的体积/冷启成本）。
+ * 已注册则跳过；找不到（动态 Provider 如 radius 的网关变体）返回 false。
+ */
+export function registerModelProvider(models: MutableModels, providerId: string): boolean {
+  if (models.getProvider(providerId)) return true;
+  const provider = builtinProviderById(providerId);
+  if (!provider) return false;
+  models.setProvider(
+    providerId === "openrouter"
+      ? (withFreeOpenRouterModels(provider) as Provider)
+      : provider,
+  );
+  return true;
 }
 
 /** 有 OpenRouter 密钥时默认走 OpenRouter（未配置 AGENT_MODEL 时为免费路由 openrouter/free），否则回退直连 OpenAI。 */

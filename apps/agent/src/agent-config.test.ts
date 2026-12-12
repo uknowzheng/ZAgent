@@ -95,6 +95,17 @@ describe("resolveConfigModel", () => {
     });
   });
 
+  it("parses canonical provider::model refs (模型登录目录)", () => {
+    expect(resolveConfigModel(makeEnv(), "anthropic::claude-sonnet-4-5")).toEqual({
+      provider: "anthropic",
+      modelId: "claude-sonnet-4-5",
+    });
+    expect(resolveConfigModel(makeEnv(), "openrouter::openai/gpt-4.1-mini")).toEqual({
+      provider: "openrouter",
+      modelId: "openai/gpt-4.1-mini",
+    });
+  });
+
   it("uses direct openai without an OpenRouter key; blank means unset", () => {
     expect(resolveConfigModel(makeEnv(), "gpt-4.1-mini")).toEqual({
       provider: "openai",

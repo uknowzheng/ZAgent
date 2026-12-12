@@ -14,6 +14,7 @@ describe("settings sections", () => {
       "oauth",
       "skills",
       "mcp",
+      "model-auth",
       "agents",
       "dev",
     ]);

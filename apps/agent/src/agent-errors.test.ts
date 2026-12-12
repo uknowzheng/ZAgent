@@ -42,6 +42,16 @@ describe("describeAgentError", () => {
     );
   });
 
+  it("guides to re-login when the provider is not configured", () => {
+    expect(describeAgentError("Provider is not configured: anthropic")).toContain("尚未登录");
+    expect(describeAgentError("Unknown provider: anthropic")).toContain("模型登录");
+  });
+
+  it("guides to re-login when OAuth refresh fails", () => {
+    expect(describeAgentError("OAuth refresh failed for anthropic")).toContain("重新登录");
+    expect(describeAgentError('{"error":"invalid_grant"}')).toContain("重新登录");
+  });
+
   it("keeps other rate limits generic and truncates unknown raw errors", () => {
     expect(describeAgentError("429 Too Many Requests")).toContain("限流（429）");
     const long = "x".repeat(500);

@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { PanelLoading, Spinner } from "@/components/ui/Loading";
 import { Badge } from "@/components/ui/badge";
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
+import { catalogModelOptions } from "@/lib/model-auth";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
@@ -219,10 +220,12 @@ function ModelInput({
   id,
   value,
   onChange,
+  options,
 }: {
   id: string;
   value: string;
   onChange: (value: string) => void;
+  options: ComboboxOption[];
 }) {
   return (
     <Combobox
@@ -230,12 +233,12 @@ function ModelInput({
       aria-label="模型"
       value={value}
       onChange={onChange}
-      options={MODEL_OPTIONS}
+      options={options}
       allowCustom
       emptyValueLabel="平台默认（留空）"
       emptyValueDescription="使用平台默认模型"
       placeholder="平台默认（留空）· 如 meta/muse-ember-1.1:free"
-      searchPlaceholder="搜索或输入模型 ID，如 openai/gpt-4.1-mini"
+      searchPlaceholder="搜索已登录 Provider 的模型，如 anthropic::claude-sonnet-4-5"
     />
   );
 }
@@ -248,6 +251,25 @@ export function AgentsPanel() {
   const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
+  /** 模型下拉 = 平台推荐三项 + 「模型登录」里已登录 Provider 的全部模型（规范引用 provider::model）。 */
+  const [modelOptions, setModelOptions] = useState<ComboboxOption[]>(MODEL_OPTIONS);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const catalog = await api.modelAuth.catalog();
+        const fromCatalog = catalogModelOptions(catalog);
+        if (fromCatalog.length > 0) {
+          setModelOptions((prev) => {
+            const seen = new Set(prev.map((option) => option.value));
+            return [...prev, ...fromCatalog.filter((option) => !seen.has(option.value))];
+          });
+        }
+      } catch {
+        // 目录加载失败时保留推荐三项，下拉仍可自定义输入
+      }
+    })();
+  }, []);
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeTone, setNoticeTone] = useState<"info" | "success" | "error">("info");
   const [loading, setLoading] = useState(true);
@@ -586,12 +608,13 @@ export function AgentsPanel() {
                 <Field
                   label="模型"
                   htmlFor="agent-new-model"
-                  hint="在下拉中选中只是改表单，点下方「新增子 Agent」保存后才会生效"
+                  hint="列表来自「模型登录」已登录的 Provider（规范写法 provider::模型）；在下拉中选中只是改表单，点下方「新增子 Agent」保存后才会生效"
                 >
                   <ModelInput
                     id="agent-new-model"
                     value={newModel}
                     onChange={setNewModel}
+                    options={modelOptions}
                   />
                 </Field>
                 <Field label="人设（系统提示词）" htmlFor="agent-new-prompt">
@@ -670,12 +693,13 @@ export function AgentsPanel() {
                 <Field
                   label="模型"
                   htmlFor="agent-edit-model"
-                  hint="在下拉中选中只是改表单，需点下方「保存设置」落库，下一条对话才生效"
+                  hint="列表来自「模型登录」已登录的 Provider（规范写法 provider::模型）；在下拉中选中只是改表单，需点下方「保存设置」落库，下一条对话才生效"
                 >
                   <ModelInput
                     id="agent-edit-model"
                     value={editModel}
                     onChange={setEditModel}
+                    options={modelOptions}
                   />
                 </Field>
                 <Field label="人设（系统提示词）" htmlFor="agent-edit-prompt">

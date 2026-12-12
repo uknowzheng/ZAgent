@@ -14,6 +14,7 @@
   "dependencies": {
     "@a2ui/react": "^0.17.0",
     "@a2ui/web_core": "^0.17.0",
+    "@earendil-works/pi-ai": "1.9.1",
     "@headless-tree/core": "^1.8.1",
     "@headless-tree/react": "^1.8.1",
     "@radix-ui/react-alert-dialog": "^1.2.4",

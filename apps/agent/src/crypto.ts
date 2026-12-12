@@ -15,7 +15,13 @@ function decodeBase64(raw: string): Uint8Array {
   return out;
 }
 
-async function importKey(env: Env): Promise<CryptoKey> {
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+async function importKey(env: Env, usages: Array<"encrypt" | "decrypt">): Promise<CryptoKey> {
   let bytes: Uint8Array;
   try {
     bytes = decodeBase64(env.TOKEN_ENC_KEY);
@@ -26,14 +32,29 @@ async function importKey(env: Env): Promise<CryptoKey> {
     const digest = await crypto.subtle.digest("SHA-256", bytes);
     bytes = new Uint8Array(digest);
   }
-  return crypto.subtle.importKey("raw", bytes as unknown as ArrayBuffer, { name: "AES-GCM" }, false, [
-    "decrypt",
-  ]);
+  return crypto.subtle.importKey("raw", bytes as unknown as ArrayBuffer, { name: "AES-GCM" }, false, usages);
+}
+
+const encoder = new TextEncoder();
+
+/** 加密 `iv(12) + ciphertext` 的 base64 载荷（与 apps/web/lib/crypto.ts 一致，供 OAuth 刷新回写）。 */
+export async function encryptSecret(env: Env, plaintext: string): Promise<string> {
+  const key = await importKey(env, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: iv as unknown as ArrayBuffer },
+    key,
+    encoder.encode(plaintext),
+  );
+  const out = new Uint8Array(iv.length + cipher.byteLength);
+  out.set(iv, 0);
+  out.set(new Uint8Array(cipher), iv.length);
+  return encodeBase64(out);
 }
 
 /** 解密 `iv(12) + ciphertext` 的 base64 载荷。 */
 export async function decryptSecret(env: Env, payload: string): Promise<string> {
-  const key = await importKey(env);
+  const key = await importKey(env, ["decrypt"]);
   const bytes = decodeBase64(payload);
   const iv = bytes.subarray(0, 12);
   const cipher = bytes.subarray(12);

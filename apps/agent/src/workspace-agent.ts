@@ -15,8 +15,9 @@ import type {
 } from "@zagent/shared/types";
 import type { Env } from "./env.js";
 import { createRuntimeContext, type AgentRuntimeContext } from "./context.js";
-import { buildModels, buildRegistry, resolveModel } from "./harness.js";
+import { buildModels, buildRegistry, registerModelProvider, resolveModel } from "./harness.js";
 import { describeAgentError } from "./agent-errors.js";
+import { SupabaseCredentialStore } from "./model-credentials.js";
 import {
   buildLoadedCapabilitiesSection,
   loadAgentMcpServers,
@@ -125,6 +126,10 @@ export class WorkspaceAgent implements DurableObject {
   private catalogs: string[] = [];
   private trackers = new Map<string, RunTracker>();
   private traces = new Map<string, TraceRecord>();
+  private models?: ReturnType<typeof buildModels>;
+  private modelCredentials?: SupabaseCredentialStore;
+  /** 上次按工作区凭据同步 Provider 注册的时刻（登录后下一轮对话即生效，20s 节流）。 */
+  private providersSyncedAt = 0;
 
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
@@ -137,12 +142,17 @@ export class WorkspaceAgent implements DurableObject {
       if (current === null || current > fallback) await state.storage.setAlarm(fallback);
 
       const storage = await openDurableObjectSqliteStorage(state.storage);
-      this.runtime.workspaceId = await state.storage.get<string>("zagent:workspaceId");
+      const workspaceId = await state.storage.get<string>("zagent:workspaceId");
+      this.runtime.workspaceId = workspaceId;
+      if (workspaceId) {
+        this.modelCredentials = new SupabaseCredentialStore(this.env, workspaceId);
+      }
+      this.models = buildModels(this.env, this.modelCredentials);
       this.registry = buildRegistry(this.env, this.runtime);
       this.harness = await Harness.open(
         storage,
         {
-          models: buildModels(this.env),
+          models: this.models,
           registry: this.registry,
           // 关掉供应商层重试、框架层只留 1 次：免费额度 429 时别连环重试烧额度与时间。
           settings: {
@@ -156,6 +166,8 @@ export class WorkspaceAgent implements DurableObject {
       );
 
       await this.arm(this.harness.wake() as Wake);
+      // 预注册该工作区已登录的全部 Provider 模型目录（读不到时静默，提交时还会再同步）
+      await this.syncModelProviders(true).catch(() => undefined);
       this.harness.resume();
     });
   }
@@ -164,6 +176,18 @@ export class WorkspaceAgent implements DurableObject {
     if (!this.harness) return;
     await this.arm({ ...(this.harness.wake() as Wake), active: true });
     this.harness.resume();
+  }
+
+  /** 按工作区凭据把已登录 Provider 注册进 Models（20s 节流；extraProvider 立即注册）。 */
+  private async syncModelProviders(force = false, extraProviderId?: string): Promise<void> {
+    if (!this.models) return;
+    if (extraProviderId) registerModelProvider(this.models, extraProviderId);
+    if (!this.modelCredentials) return;
+    const now = Date.now();
+    if (!force && now - this.providersSyncedAt < 20_000) return;
+    this.providersSyncedAt = now;
+    const infos = await this.modelCredentials.list();
+    for (const info of infos) registerModelProvider(this.models, info.providerId);
   }
 
   async fetch(req: Request): Promise<Response> {
@@ -307,6 +331,10 @@ export class WorkspaceAgent implements DurableObject {
       const mainRuntime = resolveMainAgentRuntime(this.env, mainConfig);
       this.runtime.mainAgentToolNames = mainRuntime.toolNames;
       this.runtime.mainAgentName = mainRuntime.name;
+
+      // 「模型登录」新保存的凭据：把对应 Provider 注册进 Models（本轮主/子 Agent 共用同一实例）；
+      // 本轮配置的模型 Provider 也一并确保注册（平台 env 密钥走 ambient 解析）。
+      await this.syncModelProviders(false, mainRuntime.modelRef?.provider).catch(() => undefined);
 
       // 按该 Agent 的 skill_ids / mcp_ids 加载 Skills 与 MCP（空名单 = 全部已启用；
       // 无配置行时为 undefined = 不设范围）。清单同时喂给运行时的范围校验与本轮人设尾注，

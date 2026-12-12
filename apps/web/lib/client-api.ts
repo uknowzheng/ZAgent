@@ -10,6 +10,7 @@ import type {
   TranscriptItem,
   Workspace,
 } from "@zagent/shared/types";
+import type { ModelCatalog, ModelLoginSessionSnapshot } from "@/lib/model-auth";
 
 export class ApiError extends Error {
   readonly code: string;
@@ -67,6 +68,43 @@ export const api = {
     disconnect: (provider: "github" | "feishu") =>
       request<{ ok: true }>(`/api/oauth/${provider}`, { method: "DELETE" }),
     startUrl: (provider: "github" | "feishu") => `/api/oauth/${provider}/start`,
+  },
+
+  modelAuth: {
+    catalog: () => request<ModelCatalog>("/api/model-auth/catalog"),
+    saveApiKey: (input: {
+      provider: string;
+      apiKey: string;
+      env?: Record<string, string>;
+    }) =>
+      request<{ provider: string; credential: ModelCatalog["providers"][number]["credential"] }>(
+        "/api/model-auth/apikey",
+        { method: "POST", body: JSON.stringify(input) },
+      ),
+    logout: (provider: string) =>
+      request<{ ok: true }>("/api/model-auth/logout", {
+        method: "POST",
+        body: JSON.stringify({ provider }),
+      }),
+    oauthStart: (provider: string) =>
+      request<ModelLoginSessionSnapshot>("/api/model-auth/oauth/start", {
+        method: "POST",
+        body: JSON.stringify({ provider }),
+      }),
+    oauthStatus: (sessionId: string) =>
+      request<ModelLoginSessionSnapshot>(
+        `/api/model-auth/oauth/status?sessionId=${encodeURIComponent(sessionId)}`,
+      ),
+    oauthAnswer: (sessionId: string, promptId: string, value: string) =>
+      request<ModelLoginSessionSnapshot>("/api/model-auth/oauth/answer", {
+        method: "POST",
+        body: JSON.stringify({ sessionId, promptId, value }),
+      }),
+    oauthCancel: (sessionId: string) =>
+      request<ModelLoginSessionSnapshot>("/api/model-auth/oauth/cancel", {
+        method: "POST",
+        body: JSON.stringify({ sessionId }),
+      }),
   },
 
   dev: {

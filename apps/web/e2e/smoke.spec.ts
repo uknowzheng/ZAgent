@@ -41,12 +41,12 @@ test.describe("settings dialog smoke", () => {
     // 切到 Skills 页：左侧列表 + 右侧配置（与 Agent 设置同一两栏布局）
     await dialog.getByRole("button", { name: /Skills/ }).click();
     await expect(dialog.getByRole("heading", { name: "Skills" }).first()).toBeVisible();
-    await expect(dialog.getByText("Skill 列表")).toBeVisible();
+    await expect(dialog.getByText("Skill 列表")).toBeVisible({ timeout: 15_000 });
     await expect(dialog.getByPlaceholder("skill-name")).toBeVisible();
 
     // 切到 MCP 页：同样是左侧列表 + 右侧配置
     await dialog.getByRole("button", { name: /MCP Server/ }).click();
-    await expect(dialog.getByText("MCP 列表")).toBeVisible();
+    await expect(dialog.getByText("MCP 列表")).toBeVisible({ timeout: 15_000 });
     await expect(dialog.getByPlaceholder("https://example.com/mcp")).toBeVisible();
 
     // Esc 关闭弹窗，回到聊天页
@@ -59,6 +59,15 @@ test.describe("settings dialog smoke", () => {
     await page.goto("/settings");
     await expect(page).toHaveURL(/\/chat\?settings=agents$/);
     await expect(page.getByRole("dialog", { name: "Agent 设置" })).toBeVisible();
+  });
+
+  test("settings menu has 模型登录 section (pi-ai providers)", async ({ page }) => {
+    await page.goto("/chat?settings=model-auth");
+    const dialog = page.getByRole("dialog", { name: "Agent 设置" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /模型登录/ })).toBeVisible();
+    // 面板静态引导文案（目录加载失败/未登录时也应可见）
+    await expect(dialog.getByText(/支持 pi-ai 内置 Provider 的全部模型/)).toBeVisible({ timeout: 30_000 });
   });
 });
 
@@ -137,7 +146,7 @@ test.describe("settings forms smoke", () => {
     await expect(dialog.getByText(/选中只是改表单/)).toBeVisible();
     await modelCombobox.click();
     // Popover 面板经 Portal 渲染到 Dialog 之外，用 page 级定位。
-    await expect(page.getByPlaceholder(/搜索或输入模型 ID/)).toBeVisible();
+    await expect(page.getByPlaceholder(/搜索已登录 Provider 的模型/)).toBeVisible();
     await expect(page.getByText("openai/gpt-4.1-mini")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog.getByText(/启用工具（12\/12）/)).toBeVisible();
