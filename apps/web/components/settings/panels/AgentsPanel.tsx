@@ -18,6 +18,7 @@ import {
 import { cn } from "@/lib/utils";
 import { PanelLoading, Spinner } from "@/components/ui/Loading";
 import { Badge } from "@/components/ui/badge";
+import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
@@ -26,10 +27,10 @@ import { Notice } from "@/components/ui/notice";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Textarea } from "@/components/ui/textarea";
 
-const MODEL_SUGGESTIONS = [
-  "meta/muse-ember-1.1:free",
-  "openrouter/free",
-  "openai/gpt-4.1-mini",
+const MODEL_OPTIONS: ComboboxOption[] = [
+  { value: "meta/muse-ember-1.1:free", description: "当前平台默认（免费额度）" },
+  { value: "openrouter/free", description: "OpenRouter 免费自动路由" },
+  { value: "openai/gpt-4.1-mini", description: "OpenAI GPT-4.1 Mini" },
 ];
 
 function toolSummary(agent: AgentConfig): string {
@@ -212,29 +213,24 @@ function ModelInput({
   id,
   value,
   onChange,
-  listKey,
 }: {
   id: string;
   value: string;
   onChange: (value: string) => void;
-  listKey: string;
 }) {
-  const datalistId = `agent-model-options-${listKey}`;
   return (
-    <>
-      <Input
-        id={id}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder="模型（可选，留空用平台默认；如 meta/muse-ember-1.1:free）"
-        list={datalistId}
-      />
-      <datalist id={datalistId}>
-        {MODEL_SUGGESTIONS.map((model) => (
-          <option key={model} value={model} />
-        ))}
-      </datalist>
-    </>
+    <Combobox
+      id={id}
+      aria-label="模型"
+      value={value}
+      onChange={onChange}
+      options={MODEL_OPTIONS}
+      allowCustom
+      emptyValueLabel="平台默认（留空）"
+      emptyValueDescription="使用平台默认模型"
+      placeholder="平台默认（留空）· 如 meta/muse-ember-1.1:free"
+      searchPlaceholder="搜索或输入模型 ID，如 openai/gpt-4.1-mini"
+    />
   );
 }
 
@@ -357,16 +353,23 @@ export function AgentsPanel() {
     void refresh();
   }, [refresh]);
 
+  /** 用 Agent 已存配置回填编辑表单（选中切换与「重置改动」共用）。 */
+  function refillEditForm(agent: AgentConfig) {
+    setEditName(agent.name);
+    setEditModel(agent.model ?? "");
+    setEditPrompt(agent.systemPrompt ?? "");
+    setEditTools(resolveAgentToolNames(agent.toolNames));
+    // 已存名单为空 = 加载全部已启用项（与运行时语义一致）
+    setEditSkillIds(resolveSelectedIds(agent.skillIds, skills));
+    setEditMcpIds(resolveSelectedIds(agent.mcpIds, mcpServers));
+  }
+
   // 选中 Agent 变化（或列表刷新）时回填右侧表单。
   useEffect(() => {
     if (creating || !selectedAgent) return;
-    setEditName(selectedAgent.name);
-    setEditModel(selectedAgent.model ?? "");
-    setEditPrompt(selectedAgent.systemPrompt ?? "");
-    setEditTools(resolveAgentToolNames(selectedAgent.toolNames));
-    // 已存名单为空 = 加载全部已启用项（与运行时语义一致）
-    setEditSkillIds(resolveSelectedIds(selectedAgent.skillIds, skills));
-    setEditMcpIds(resolveSelectedIds(selectedAgent.mcpIds, mcpServers));
+    refillEditForm(selectedAgent);
+    // refillEditForm 每次渲染重建，仅依赖选中对象与名单数据即可。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedAgent, creating, skills, mcpServers]);
 
   function selectAgent(agent: AgentConfig) {
@@ -569,7 +572,6 @@ export function AgentsPanel() {
                     id="agent-new-model"
                     value={newModel}
                     onChange={setNewModel}
-                    listKey="new"
                   />
                 </Field>
                 <Field label="人设（系统提示词）" htmlFor="agent-new-prompt">
@@ -650,7 +652,6 @@ export function AgentsPanel() {
                     id="agent-edit-model"
                     value={editModel}
                     onChange={setEditModel}
-                    listKey="edit"
                   />
                 </Field>
                 <Field label="人设（系统提示词）" htmlFor="agent-edit-prompt">
@@ -691,11 +692,7 @@ export function AgentsPanel() {
                     {submitting && <Spinner className="size-3" />}
                     {submitting ? "保存中…" : "保存设置"}
                   </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setSelectedId(selectedAgent.id)}
-                  >
+                  <Button variant="outline" size="sm" onClick={() => refillEditForm(selectedAgent)}>
                     重置改动
                   </Button>
                   <span className="text-[11px] text-slate-400">

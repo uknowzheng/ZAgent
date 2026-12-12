@@ -38,13 +38,15 @@ test.describe("settings dialog smoke", () => {
     // 点击「Agent 设置」默认进入 Agent 列表页
     await expect(dialog.getByText("Agent 列表")).toBeVisible();
 
-    // 切到 Skills 页
+    // 切到 Skills 页：左侧列表 + 右侧配置（与 Agent 设置同一两栏布局）
     await dialog.getByRole("button", { name: /Skills/ }).click();
     await expect(dialog.getByRole("heading", { name: "Skills" }).first()).toBeVisible();
+    await expect(dialog.getByText("Skill 列表")).toBeVisible();
     await expect(dialog.getByPlaceholder("skill-name")).toBeVisible();
 
-    // 切到 MCP 页
+    // 切到 MCP 页：同样是左侧列表 + 右侧配置
     await dialog.getByRole("button", { name: /MCP Server/ }).click();
+    await expect(dialog.getByText("MCP 列表")).toBeVisible();
     await expect(dialog.getByPlaceholder("https://example.com/mcp")).toBeVisible();
 
     // Esc 关闭弹窗，回到聊天页
@@ -127,7 +129,15 @@ test.describe("settings forms smoke", () => {
     await dialog.getByRole("button", { name: /Agent 设置/ }).click();
     await expect(dialog.getByText("Agent 列表")).toBeVisible();
     await dialog.getByRole("button", { name: "+ 新建" }).click();
-    await expect(dialog.getByPlaceholder(/模型（可选/)).toBeVisible();
+    // 模型 Combobox：打开面板可选择推荐模型，也可输入自定义模型 ID
+    const modelCombobox = dialog.getByRole("combobox", { name: "模型" });
+    await expect(modelCombobox).toBeVisible();
+    await expect(modelCombobox).toContainText("平台默认");
+    await modelCombobox.click();
+    // Popover 面板经 Portal 渲染到 Dialog 之外，用 page 级定位。
+    await expect(page.getByPlaceholder(/搜索或输入模型 ID/)).toBeVisible();
+    await expect(page.getByText("openai/gpt-4.1-mini")).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(dialog.getByText(/启用工具（12\/12）/)).toBeVisible();
     await expect(dialog.getByRole("checkbox", { name: "读取文件" })).toBeChecked();
     await expect(dialog.getByRole("checkbox", { name: "Skill 列表" })).toBeChecked();
