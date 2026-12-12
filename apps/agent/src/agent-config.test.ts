@@ -239,4 +239,29 @@ describe("buildLoadedCapabilitiesSection", () => {
     ).toBe("");
     expect(describeSkillInputs(undefined)).toBe("");
   });
+
+  it("lists connected GitHub/Feishu accounts only when connector tools are on", () => {
+    const section = buildLoadedCapabilitiesSection({
+      connectedOAuthProviders: ["github", "feishu"],
+      includeSkills: false,
+      includeMcp: false,
+      includeSubAgents: false,
+      includeConnectors: true,
+    });
+    expect(section).toContain("Connected third-party accounts");
+    expect(section).toContain("GitHub");
+    expect(section).toContain("connector.github.*");
+    expect(section).toContain("飞书");
+    expect(section).toContain("connector.feishu.*");
+    expect(section).toContain("重新连接");
+
+    const off = buildLoadedCapabilitiesSection({
+      connectedOAuthProviders: ["github"],
+      includeSkills: false,
+      includeMcp: false,
+      includeSubAgents: false,
+      includeConnectors: false,
+    });
+    expect(off).toBe("");
+  });
 });

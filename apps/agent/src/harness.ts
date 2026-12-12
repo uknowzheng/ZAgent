@@ -16,6 +16,7 @@ import { SkillGuard, createToolGuard } from "./registry.js";
 import { createFilesExtension } from "./files/extension.js";
 import { createMcpExtension } from "./mcp/extension.js";
 import { createSkillExtension } from "./skills/executor.js";
+import { createConnectorsExtension } from "./tools/connectors.js";
 import { createSubagentExtension } from "./tools/subagent.js";
 import { todoExtension } from "./tools/todo.js";
 import { createUiExtension } from "./tools/ui.js";
@@ -100,6 +101,9 @@ export function buildRegistry(env: Env, runtime: AgentRuntimeContext) {
 
   // MCP 工具桥接
   registry.install(createMcpExtension(env, runtime));
+
+  // 第三方账号 Connector（GitHub / 飞书，只读；token 从 oauth_connections 取）
+  registry.install(createConnectorsExtension(env, runtime));
 
   // A2UI 交互界面
   registry.install(createUiExtension(runtime));

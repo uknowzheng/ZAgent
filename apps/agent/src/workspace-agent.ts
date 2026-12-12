@@ -18,6 +18,7 @@ import { createRuntimeContext, type AgentRuntimeContext } from "./context.js";
 import { buildModels, buildRegistry, registerModelProvider, resolveModel } from "./harness.js";
 import { describeAgentError } from "./agent-errors.js";
 import { SupabaseCredentialStore } from "./model-credentials.js";
+import { loadConnectedOAuthProviders } from "./oauth-connections.js";
 import {
   buildLoadedCapabilitiesSection,
   loadAgentMcpServers,
@@ -343,7 +344,8 @@ export class WorkspaceAgent implements DurableObject {
       // 按该 Agent 的 skill_ids / mcp_ids 加载 Skills 与 MCP（空名单 = 全部已启用；
       // 无配置行时为 undefined = 不设范围）。清单同时喂给运行时的范围校验与本轮人设尾注，
       // 模型开局就知道自己能用哪些 Skill / MCP / 子 Agent。
-      const [loadedSkills, loadedMcpServers, subAgentNames] = await Promise.all([
+      const hasConnectorTools = mainRuntime.toolNames.some((name) => name.startsWith("connector."));
+      const [loadedSkills, loadedMcpServers, subAgentNames, connectedOAuthProviders] = await Promise.all([
         loadAgentSkills(
           this.env,
           this.runtime.workspaceId,
@@ -357,13 +359,22 @@ export class WorkspaceAgent implements DurableObject {
         mainConfig && mainRuntime.toolNames.includes("subagent")
           ? loadSubAgentNames(this.env, this.runtime.workspaceId)
           : Promise.resolve([] as string[]),
+        // 第三方授权（GitHub / 飞书）：用户在设置里连过、且本轮启用了对应 Connector 工具的才提示模型。
+        hasConnectorTools
+          ? loadConnectedOAuthProviders(this.env, this.runtime.workspaceId)
+          : Promise.resolve([]),
       ]);
       this.runtime.loadedSkills = loadedSkills;
       this.runtime.loadedMcpServers = loadedMcpServers;
+      this.runtime.connectedOAuthProviders = connectedOAuthProviders;
       const loadedSection = buildLoadedCapabilitiesSection({
         skills: loadedSkills,
         mcpServers: loadedMcpServers,
         subAgentNames,
+        connectedOAuthProviders: connectedOAuthProviders.filter(
+          (provider) =>
+            mainRuntime.toolNames.some((name) => name.startsWith(`connector.${provider}.`)),
+        ),
         includeSkills:
           mainRuntime.toolNames.includes("skill.run") ||
           mainRuntime.toolNames.includes("skill.list"),
@@ -371,6 +382,7 @@ export class WorkspaceAgent implements DurableObject {
           mainRuntime.toolNames.includes("mcp.list") ||
           mainRuntime.toolNames.includes("mcp.call"),
         includeSubAgents: mainRuntime.toolNames.includes("subagent"),
+        includeConnectors: hasConnectorTools,
       });
       const instructions = loadedSection
         ? `${mainRuntime.instructions}\n\n${loadedSection}`

@@ -82,7 +82,7 @@ export function SettingsDialog({ open, initialSection, onClose }: SettingsDialog
     const params = new URLSearchParams(window.location.search);
     const result = params.get("oauth");
     if (result === "ok") {
-      setNotice("授权成功");
+      setNotice("授权成功，Agent 现在可以通过 Connector 工具使用该账号。");
       setSection("oauth");
     } else if (result === "error") {
       setNotice(`授权失败：${params.get("message") ?? "未知错误"}`);

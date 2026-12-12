@@ -61,8 +61,8 @@ ZAgent/
 | `R2_ACCOUNT_ID` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | R2 签名 |
 | `R2_BUCKET` | `zagent-files` |
 | `TOKEN_ENC_KEY` | 第三方 token 加密 |
-| `GITHUB_CLIENT_ID/SECRET` | OAuth |
-| `FEISHU_APP_ID/SECRET` | OAuth |
+| `GITHUB_CLIENT_ID/SECRET` | GitHub OAuth：Web 授权换 token + Agent 过期刷新（两边配同一组） |
+| `FEISHU_APP_ID/SECRET` | 飞书 OAuth：同上；飞书应用后台需预开 `offline_access`、`drive:drive:readonly`、`docx:document:readonly`、`auth:user.id:read` |
 
 ### 3.3 路由保护
 

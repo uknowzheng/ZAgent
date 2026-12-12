@@ -33,12 +33,21 @@ export const GET = async (
     const { userId } = await requireUser();
     const tokens = await exchangeCode(provider, code, origin);
     const admin = adminClient();
+    // 本次授权没下发 refresh_token 时（应用未开离线/过期令牌）保留上次保存的 refresh，避免一次重连把唯一可刷新凭据冲掉。
+    const { data: existing } = await admin
+      .from("oauth_connections")
+      .select("refresh_enc")
+      .eq("user_id", userId)
+      .eq("provider", provider)
+      .maybeSingle();
     const { error } = await admin.from("oauth_connections").upsert(
       {
         user_id: userId,
         provider,
         access_enc: await encryptSecret(tokens.accessToken),
-        refresh_enc: tokens.refreshToken ? await encryptSecret(tokens.refreshToken) : null,
+        refresh_enc: tokens.refreshToken
+          ? await encryptSecret(tokens.refreshToken)
+          : (existing?.refresh_enc ?? null),
         scopes: tokens.scopes,
         expires_at: tokens.expiresAt,
         status: "active",

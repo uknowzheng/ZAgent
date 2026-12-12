@@ -98,6 +98,9 @@ export function createSubagentExtension(env: Env, runtime: AgentRuntimeContext) 
           mcpServers,
           // 子 Agent 清单避免递归自我引用；子会话内再次调用 subagent 仍走工具本身
           subAgentNames: [],
+          connectedOAuthProviders: (runtime.connectedOAuthProviders ?? []).filter((provider) =>
+            targetRuntime!.toolNames.some((name) => name.startsWith(`connector.${provider}.`)),
+          ),
           includeSkills:
             targetRuntime.toolNames.includes("skill.run") ||
             targetRuntime.toolNames.includes("skill.list"),
@@ -105,6 +108,7 @@ export function createSubagentExtension(env: Env, runtime: AgentRuntimeContext) 
             targetRuntime.toolNames.includes("mcp.list") ||
             targetRuntime.toolNames.includes("mcp.call"),
           includeSubAgents: false,
+          includeConnectors: targetRuntime.toolNames.some((name) => name.startsWith("connector.")),
         });
         targetInstructions = section
           ? `${targetRuntime.instructions}\n\n${section}`

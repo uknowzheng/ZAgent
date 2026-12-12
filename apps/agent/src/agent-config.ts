@@ -1,6 +1,7 @@
 import { AGENT_TOOL_NAMES, resolveAgentToolNames } from "@zagent/shared/tools";
 import type { SkillManifest } from "@zagent/shared/skill";
 import type { Env } from "./env.js";
+import type { OAuthProviderId } from "./oauth-connections.js";
 import { q, sbGet } from "./supabase.js";
 
 /**
@@ -333,10 +334,18 @@ export interface LoadedCapabilitiesOptions {
   skills?: LoadedSkillRef[];
   mcpServers?: LoadedMcpServerRef[];
   subAgentNames?: string[];
+  /** 当前工作区已授权连接的第三方账号（调用方已按工具开关过滤好）。 */
+  connectedOAuthProviders?: OAuthProviderId[];
   includeSkills: boolean;
   includeMcp: boolean;
   includeSubAgents: boolean;
+  includeConnectors?: boolean;
 }
+
+const OAUTH_PROVIDER_CAPABILITY_LINES: Record<OAuthProviderId, string> = {
+  github: "- GitHub — use `connector.github.*` tools (account, repositories, issues).",
+  feishu: "- 飞书 — use `connector.feishu.*` tools (account, Drive files, docx documents).",
+};
 
 /**
  * 拼进本轮 instructions 尾部的「已加载能力」清单：模型一开始就知道当前 Agent
@@ -366,6 +375,15 @@ export function buildLoadedCapabilitiesSection(options: LoadedCapabilitiesOption
     if (rest > 0) lines.push(`- …and ${rest} more (use mcp.list)`);
     blocks.push(
       `### Loaded MCP servers\n${lines.join("\n")}\nUse mcp.list to see their tools and mcp.call to call them. Only call servers listed here.`,
+    );
+  }
+
+  if (options.includeConnectors && options.connectedOAuthProviders && options.connectedOAuthProviders.length > 0) {
+    const lines = options.connectedOAuthProviders.map(
+      (provider) => OAUTH_PROVIDER_CAPABILITY_LINES[provider] ?? `- ${provider}`,
+    );
+    blocks.push(
+      `### Connected third-party accounts\n${lines.join("\n")}\nTheir saved authorizations are available; call these Connector tools directly when the task needs them. If a Connector tool reports the authorization expired, tell the user to 重新连接 in Agent Settings → 第三方授权.`,
     );
   }
 

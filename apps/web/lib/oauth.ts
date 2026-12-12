@@ -13,19 +13,45 @@ function callbackUrl(provider: OAuthProvider, origin: string): string {
   return `${origin}/api/oauth/${provider}/callback`;
 }
 
+/** GitHub 授权范围：仓库读写由 repo 覆盖，账号资料走 read:user / user:email。 */
+export const GITHUB_OAUTH_SCOPES = "repo read:user user:email";
+
+/**
+ * 飞书授权范围（增量授予）：离线刷新 + 云盘只读 + 新版文档只读 + 用户基本信息。
+ * 应用需在飞书开发者后台「权限管理」预先开通这些权限（含 offline_access），否则授权页报 20027。
+ */
+export const FEISHU_OAUTH_SCOPES =
+  "offline_access drive:drive:readonly docx:document:readonly auth:user.id:read";
+
+/** 服务端 OAuth 应用凭据缺失清单（空数组=已配置）；缺失时授权页跳过去也换不到 token，先在开始处拦下。 */
+export function missingOAuthAppConfig(provider: OAuthProvider): string[] {
+  if (provider === "github") {
+    return [
+      ...(!process.env.GITHUB_CLIENT_ID ? ["GITHUB_CLIENT_ID"] : []),
+      ...(!process.env.GITHUB_CLIENT_SECRET ? ["GITHUB_CLIENT_SECRET"] : []),
+    ];
+  }
+  return [
+    ...(!process.env.FEISHU_APP_ID ? ["FEISHU_APP_ID"] : []),
+    ...(!process.env.FEISHU_APP_SECRET ? ["FEISHU_APP_SECRET"] : []),
+  ];
+}
+
 export function authorizeUrl(provider: OAuthProvider, origin: string, state: string): string {
   if (provider === "github") {
     const url = new URL("https://github.com/login/oauth/authorize");
     url.searchParams.set("client_id", process.env.GITHUB_CLIENT_ID ?? "");
     url.searchParams.set("redirect_uri", callbackUrl(provider, origin));
-    url.searchParams.set("scope", "repo read:user user:email");
+    url.searchParams.set("scope", GITHUB_OAUTH_SCOPES);
     url.searchParams.set("state", state);
     return url.toString();
   }
 
   const url = new URL("https://accounts.feishu.cn/open-apis/authen/v1/authorize");
   url.searchParams.set("client_id", process.env.FEISHU_APP_ID ?? "");
+  url.searchParams.set("response_type", "code");
   url.searchParams.set("redirect_uri", callbackUrl(provider, origin));
+  url.searchParams.set("scope", FEISHU_OAUTH_SCOPES);
   url.searchParams.set("state", state);
   return url.toString();
 }
@@ -44,6 +70,8 @@ async function exchangeGithub(code: string, origin: string): Promise<TokenResult
   if (!response.ok) throw new Error(`GitHub token exchange failed: ${response.status}`);
   const data = (await response.json()) as {
     access_token?: string;
+    refresh_token?: string;
+    expires_in?: number;
     scope?: string;
     error?: string;
     error_description?: string;
@@ -53,8 +81,10 @@ async function exchangeGithub(code: string, origin: string): Promise<TokenResult
   }
   return {
     accessToken: data.access_token,
+    // 仅当 GitHub 应用开启「过期用户令牌」时下发；有值就保存，Agent 侧可自动刷新。
+    ...(data.refresh_token ? { refreshToken: data.refresh_token } : {}),
     scopes: (data.scope ?? "").split(/[,\s]+/).filter(Boolean),
-    expiresAt: null,
+    expiresAt: data.expires_in ? new Date(Date.now() + data.expires_in * 1000).toISOString() : null,
   };
 }
 
@@ -77,11 +107,12 @@ async function exchangeFeishu(code: string, origin: string): Promise<TokenResult
     refresh_token?: string;
     expires_in?: number;
     scope?: string;
+    msg?: string;
     error?: string;
     error_description?: string;
   };
   if (!data.access_token) {
-    throw new Error(data.error_description ?? data.error ?? "Feishu token missing");
+    throw new Error(data.error_description ?? data.error ?? data.msg ?? "Feishu token missing");
   }
   return {
     accessToken: data.access_token,

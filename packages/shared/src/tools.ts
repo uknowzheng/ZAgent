@@ -13,7 +13,7 @@ export interface AgentToolDef {
   group: string;
 }
 
-export const AGENT_TOOL_GROUPS = ["规划与界面", "文件", "技能与 MCP", "子 Agent"] as const;
+export const AGENT_TOOL_GROUPS = ["规划与界面", "文件", "技能与 MCP", "第三方连接", "子 Agent"] as const;
 
 export const AGENT_TOOLS: AgentToolDef[] = [
   { name: "todo.update", label: "任务计划", description: "更新当前会话的计划 / 待办列表", group: "规划与界面" },
@@ -27,6 +27,13 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   { name: "skill.run", label: "运行 Skill", description: "执行已加载的声明式 Skill 工作流", group: "技能与 MCP" },
   { name: "mcp.list", label: "MCP 工具列表", description: "列出已配置 MCP Server 暴露的工具", group: "技能与 MCP" },
   { name: "mcp.call", label: "调用 MCP 工具", description: "调用某个 MCP Server 的工具", group: "技能与 MCP" },
+  { name: "connector.github.me", label: "GitHub 账号", description: "查询当前已授权的 GitHub 账号", group: "第三方连接" },
+  { name: "connector.github.list_repos", label: "GitHub 仓库列表", description: "列出当前 GitHub 账号可访问的仓库", group: "第三方连接" },
+  { name: "connector.github.get_repo", label: "GitHub 仓库详情", description: "读取一个 GitHub 仓库的详情", group: "第三方连接" },
+  { name: "connector.github.list_issues", label: "GitHub Issue 列表", description: "列出仓库的 Issue / PR 列表", group: "第三方连接" },
+  { name: "connector.feishu.me", label: "飞书账号", description: "查询当前已授权的飞书账号", group: "第三方连接" },
+  { name: "connector.feishu.list_drive_files", label: "飞书云盘文件", description: "列出飞书云盘根目录或指定文件夹下的文件", group: "第三方连接" },
+  { name: "connector.feishu.get_document", label: "飞书文档内容", description: "读取一篇飞书文档的纯文本内容", group: "第三方连接" },
   { name: "subagent", label: "子 Agent", description: "把独立子任务委派给子 Agent 执行", group: "子 Agent" },
 ];
 
