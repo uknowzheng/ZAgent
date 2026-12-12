@@ -235,6 +235,11 @@ export class SupabaseModelCredentialStore implements CredentialStore {
             Number.isFinite(parsed.expires) && parsed.expires < Number.MAX_SAFE_INTEGER - 1
               ? new Date(parsed.expires).toISOString()
               : null;
+          // OpenRouter 网页登录换到的就是永久 API Key（存在 access 里），与其它 OAuth 一样给出末 4 位提示，
+          // 否则用户登录后在面板上找不到「apikey」会以为没存上。
+          if (parsed.access) {
+            status.keyHint = `••••${parsed.access.slice(-4)}`;
+          }
         }
       } catch {
         // 解密失败只影响提示展示，不影响登录状态本身

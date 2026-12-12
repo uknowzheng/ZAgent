@@ -384,6 +384,7 @@ export function ModelLoginPanel() {
                 )}
                 {selected.credential?.keyHint && (
                   <span className="font-mono text-[11px] text-slate-400">
+                    {selected.credential.type === "oauth" ? "密钥 " : ""}
                     {selected.credential.keyHint}
                   </span>
                 )}
