@@ -535,14 +535,21 @@ export function ChatWorkspace() {
   }
 
   // ---------- 发送 ----------
-  /** 运行中引导：不新开一轮，把消息作为 steer 注入当前运行（乐观气泡带「引导」标记）。 */
-  async function steerSend(text: string) {
+  /** 运行中引导：不新开一轮，把消息作为 steer 注入当前运行（乐观气泡带「引导」标记）。输入框已由 send() 入口清空。 */
+  async function steerSend(text: string, sentAttachments: Attachment[]) {
     const session = activeSession;
-    if (!session) return;
-    const sentAttachments = attachments;
+    if (!session) {
+      setItems((prev) => [
+        ...prev,
+        {
+          kind: "error",
+          id: crypto.randomUUID(),
+          text: "当前没有活跃会话，引导未发送",
+        },
+      ]);
+      return;
+    }
     setNotice(null);
-    setInput("");
-    setAttachments([]);
     setItems((prev) => [
       ...prev,
       {
@@ -584,9 +591,14 @@ export function ChatWorkspace() {
 
   async function send() {
     const text = input.trim();
-    if ((!text && attachments.length === 0) || uploading) return;
+    const sentAttachments = attachments;
+    if ((!text && sentAttachments.length === 0) || uploading) return;
+    // 发送瞬间立刻清空输入框与附件区：不等建会话/连接 Agent 的异步返回，
+    // 也避免等待期间用户新打的草稿被迟到的清空误删。
+    setInput("");
+    setAttachments([]);
     if (running) {
-      await steerSend(text);
+      await steerSend(text, sentAttachments);
       return;
     }
 
@@ -616,17 +628,15 @@ export function ChatWorkspace() {
 
     const requestId = crypto.randomUUID();
     runIdRef.current = requestId;
-    setInput("");
     setItems((prev) => [
       ...prev,
       {
         kind: "user",
         id: crypto.randomUUID(),
         text,
-        attachments: attachments.map((attachment) => attachment.name),
+        attachments: sentAttachments.map((attachment) => attachment.name),
       },
     ]);
-    setAttachments([]);
     setRunning(true);
 
     try {
@@ -637,7 +647,7 @@ export function ChatWorkspace() {
           requestId,
           sessionId: session.id,
           text,
-          attachments: attachments.map((attachment) => ({
+          attachments: sentAttachments.map((attachment) => ({
             fileId: attachment.fileId,
             kind: attachment.kind,
             name: attachment.name,
@@ -1042,7 +1052,14 @@ export function ChatWorkspace() {
                   value={input}
                   onChange={(event) => setInput(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.shiftKey) {
+                    // 输入法组合期（中文选词）的回车只确认候选词，不能当发送键：
+                    // 否则会先把未上屏文本发出去并清空，随后上屏字符又写回输入框，看起来像“发送后没清空”。
+                    if (
+                      event.key === "Enter" &&
+                      !event.shiftKey &&
+                      !event.nativeEvent.isComposing &&
+                      event.keyCode !== 229
+                    ) {
                       event.preventDefault();
                       void send();
                     }
