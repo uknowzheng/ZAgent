@@ -24,6 +24,11 @@ export interface ModelCredentialStatus {
   keyHint?: string;
   /** 平台环境变量里的密钥（非工作区个人配置）：Web 服务端 env 探测到 OPENAI_API_KEY 等时合成。 */
   platform?: boolean;
+  /**
+   * 工作区个人凭据的来源：存量 OAuth 登录（归一后仍是 api_key 形态）标 "oauth"，
+   * 面板据此不再展示 API Key 设置；新保存的密钥标 "api_key"。平台合成凭据不填。
+   */
+  source?: "api_key" | "oauth";
 }
 
 export interface ModelProviderCatalogEntry {
@@ -157,7 +162,9 @@ export function catalogModelOptions(catalog: ModelCatalog): CatalogModelOption[]
     const suffix = provider.credential
       ? provider.credential.platform
         ? "平台环境变量"
-        : "已配置（API Key）"
+        : provider.credential.source === "oauth"
+          ? "已登录（OAuth）"
+          : "已配置（API Key）"
       : "平台默认通道";
     for (const modelId of provider.models) {
       options.push({

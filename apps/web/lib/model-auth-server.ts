@@ -226,10 +226,17 @@ export class SupabaseModelCredentialStore implements CredentialStore {
         const parsed: unknown = JSON.parse(await decryptSecret(row.credential_enc));
         const normalized = normalizeStoredModelCredential(row.provider, parsed);
         if (!normalized) continue;
+        // 来源标记：落库行是 oauth 形态（列或 JSON type 任一为准）→ 面板按「已 OAuth 登录」处理，不再展示 API Key 设置。
+        const viaOAuth =
+          row.credential_type === "oauth" ||
+          (!!parsed &&
+            typeof parsed === "object" &&
+            (parsed as Record<string, unknown>).type === "oauth");
         statuses.set(row.provider, {
           type: "api_key",
           updatedAt: row.updated_at,
           keyHint: `••••${normalized.key.slice(-4)}`,
+          source: viaOAuth ? "oauth" : "api_key",
         });
       } catch {
         // 解密失败只影响提示展示，不影响其它 Provider 的状态
@@ -316,6 +323,7 @@ export async function saveApiKeyCredential(
     type: "api_key",
     updatedAt: new Date().toISOString(),
     keyHint: `••••${key.slice(-4)}`,
+    source: "api_key",
   };
 }
 

@@ -20,6 +20,7 @@ import { Textarea } from "@/components/ui/textarea";
 function credentialLabel(entry: ModelProviderCatalogEntry): string | null {
   if (entry.credential) {
     if (entry.credential.platform) return "平台已配置";
+    if (entry.credential.source === "oauth") return "已登录 · OAuth";
     return "已配置 · API Key";
   }
   // 平台默认通道（openai/openrouter）即使没有个人配置，服务端环境变量有密钥时也可直接选用模型
@@ -56,6 +57,7 @@ function parseEnvJson(text: string): Record<string, string> | undefined {
  * 模型管理：pi-ai 全部内置 Provider（左列表）与凭据配置（右）。
  * 每个 Provider 分别粘贴 API Key / Token 即可（加密保存到工作区，Agent 每轮注入）；
  * 不再提供官方网页登录（OAuth 派生在打包环境不可靠，见 lib/model-auth.ts）。
+ * 存量已通过 OAuth 登录的 Provider（credential.source === "oauth"）只展示登录状态，不再展示 API Key 设置。
  */
 export function ModelLoginPanel() {
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
@@ -297,7 +299,7 @@ export function ModelLoginPanel() {
               )}
 
               {/* API Key / Token 配置 */}
-              {selected.apiKey ? (
+              {selected.apiKey && selected.credential?.source !== "oauth" ? (
                 <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                   <p className="text-xs font-semibold text-ink-900">使用 API Key / Token</p>
                   <Field
@@ -335,6 +337,14 @@ export function ModelLoginPanel() {
                     {savingKey && <Spinner className="size-3.5" />}
                     {savingKey ? "保存中…" : "保存 API Key"}
                   </Button>
+                </div>
+              ) : selected.credential?.source === "oauth" ? (
+                <div className="space-y-1 rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs font-semibold text-ink-900">已通过 OAuth 登录</p>
+                  <p className="text-xs leading-relaxed text-slate-500">
+                    该 Provider 已登录，无需再填写 API Key / Token，模型可直接在「Agent 设置」中选用。
+                    如需改用个人 API Key，请先点击右上角「删除凭据」，再重新粘贴保存。
+                  </p>
                 </div>
               ) : (
                 <div className="rounded-xl border border-slate-200 bg-white p-4">

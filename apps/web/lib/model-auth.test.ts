@@ -107,6 +107,31 @@ describe("catalogModelOptions / sortCatalogProviders", () => {
     );
   });
 
+  it("labels OAuth-sourced credentials as 已登录（OAuth）", () => {
+    const catalog: ModelCatalog = {
+      credentialsReady: true,
+      providers: [
+        entry({
+          id: "openrouter",
+          name: "OpenRouter",
+          models: ["openai/gpt-4.1-mini"],
+          modelCount: 1,
+          platformDefault: true,
+          credential: {
+            type: "api_key",
+            updatedAt: "2026-01-01T00:00:00Z",
+            keyHint: "••••1234",
+            source: "oauth",
+          },
+        }),
+      ],
+    };
+    const options = catalogModelOptions(catalog);
+    expect(options).toHaveLength(1);
+    expect(options[0]?.description).toContain("已登录（OAuth）");
+    expect(options[0]?.description).not.toContain("API Key");
+  });
+
   it("labels platform-env credentials as 平台环境变量", () => {
     const catalog: ModelCatalog = {
       credentialsReady: true,
