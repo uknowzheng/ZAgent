@@ -11,6 +11,6 @@ export const GET = withErrorHandling(async (req: Request) => {
   const { workspace } = await requireWorkspace();
   const sessionId = new URL(req.url).searchParams.get("sessionId");
   if (!sessionId) throw new ZAgentError("invalid_input", "sessionId required", 400);
-  const snapshot = getModelOAuthLoginStatus(workspace.id, sessionId);
+  const snapshot = await getModelOAuthLoginStatus(workspace.id, sessionId);
   return jsonOk(snapshot);
 });

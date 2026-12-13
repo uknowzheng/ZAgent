@@ -12,6 +12,6 @@ const bodySchema = z.object({ sessionId: z.string().min(1) });
 export const POST = withErrorHandling(async (req: Request) => {
   const { workspace } = await requireWorkspace();
   const body = bodySchema.parse(await req.json());
-  const snapshot = cancelModelOAuthLogin(workspace.id, body.sessionId);
+  const snapshot = await cancelModelOAuthLogin(workspace.id, body.sessionId);
   return jsonOk(snapshot);
 });

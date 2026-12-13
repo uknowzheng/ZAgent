@@ -15,6 +15,13 @@ import { ZAgentError } from "@zagent/shared/errors";
 import { adminClient } from "./auth";
 import { decryptSecret, encryptSecret } from "./crypto";
 import {
+  buildOpenRouterAuthorizeUrl,
+  createPkcePair,
+  decodeBrowserOauthState,
+  encodeBrowserOauthState,
+  type BrowserOauthState,
+} from "./model-oauth-state";
+import {
   oauthFlowForProvider,
   providerNote,
   type ModelCatalog,
@@ -411,20 +418,113 @@ function deviceIdForWorkspace(workspaceId: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
+/** OpenRouter 公开回调登录的有效期（与 pi-ai 本机回调一致，10 分钟）。 */
+const OPENROUTER_SESSION_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Web 部署在 Vercel 上收不到 127.0.0.1 的 loopback 回调；有 headless 分支的 Provider
+ * 自动选用 headless 方式，避免把打不开的本地地址发给用户：
+ * Anthropic → 复制授权码；OpenAI Codex / Radius → 设备码。
+ */
+const HEADLESS_LOGIN_OPTION: Record<string, string> = {
+  anthropic: "copy_code",
+  "openai-codex": "device_code",
+  radius: "device-code",
+};
+
+function openRouterEvents(state: BrowserOauthState, token: string): ModelLoginEvent[] {
+  return [
+    {
+      type: "auth_url",
+      url: buildOpenRouterAuthorizeUrl(state, token),
+      instructions:
+        "登录完成后浏览器会自动回到 ZAgent 并保存凭据；若没有自动返回，回到本页稍等即可。",
+    },
+  ];
+}
+
+/**
+ * OpenRouter 使用公开回调地址登录：PKCE verifier 加密进 state token，
+ * 由 /api/model-auth/oauth/callback/openrouter/[token] 接收授权码并换 Key。
+ * 不依赖本机 127.0.0.1 回调端口，也不依赖进程内会话（Serverless 多实例可用）。
+ */
+async function startOpenRouterPublicLogin(
+  workspaceId: string,
+  origin: string,
+): Promise<ModelLoginSessionSnapshot> {
+  const { verifier } = createPkcePair();
+  const issuedAt = Date.now();
+  const state: BrowserOauthState = {
+    v: 1,
+    provider: "openrouter",
+    workspaceId,
+    verifier,
+    origin,
+    issuedAt,
+    expiresAt: issuedAt + OPENROUTER_SESSION_TTL_MS,
+  };
+  const token = await encodeBrowserOauthState(state);
+  return {
+    sessionId: token,
+    providerId: "openrouter",
+    status: "running",
+    events: openRouterEvents(state, token),
+    prompt: null,
+  };
+}
+
+/** 读取无状态 OpenRouter 会话：凭据在发起时间之后写入即视为登录成功。 */
+async function getOpenRouterStatus(
+  workspaceId: string,
+  sessionId: string,
+): Promise<ModelLoginSessionSnapshot | null> {
+  const state = await decodeBrowserOauthState(sessionId);
+  if (!state || state.workspaceId !== workspaceId) return null;
+  const events = openRouterEvents(state, sessionId);
+  if (Date.now() > state.expiresAt) {
+    return {
+      sessionId,
+      providerId: "openrouter",
+      status: "error",
+      events,
+      prompt: null,
+      error: "登录已超时，请重新发起 OpenRouter 登录。",
+    };
+  }
+  const statuses = await new SupabaseModelCredentialStore(workspaceId).statuses();
+  const credential = statuses.get("openrouter");
+  const updatedAt = credential ? Date.parse(credential.updatedAt) : Number.NaN;
+  if (credential && Number.isFinite(updatedAt) && updatedAt >= state.issuedAt) {
+    return { sessionId, providerId: "openrouter", status: "done", events, prompt: null };
+  }
+  return { sessionId, providerId: "openrouter", status: "running", events, prompt: null };
+}
+
 /**
  * 启动一次 pi-ai OAuth 登录：进程内跑 Models.login，用 HTTP 轮询承载它的
  * notify/prompt 交互（设备码事件、auth_url、手动粘贴码、select 等）。
  * 登录成功后凭据由 CredentialStore.modify 加密落库。
+ * OpenRouter 例外：走公开回调（见 startOpenRouterPublicLogin），不使用进程内会话。
  */
-export function startModelOAuthLogin(
+export async function startModelOAuthLogin(
   workspaceId: string,
   providerId: string,
-): ModelLoginSessionSnapshot {
+  origin: string,
+): Promise<ModelLoginSessionSnapshot> {
   pruneSessions();
   const provider = findBuiltinProvider(providerId);
   if (!provider) throw new ZAgentError("invalid_input", `未知 Provider：${providerId}`, 400);
   if (!provider.auth.oauth) {
     throw new ZAgentError("invalid_input", `${provider.name} 不支持网页登录，请使用 API Key 登录`, 400);
+  }
+  let siteOrigin: string;
+  try {
+    siteOrigin = new URL(origin).origin;
+  } catch {
+    throw new ZAgentError("invalid_input", "无法确定当前站点地址，请刷新页面后重试", 400);
+  }
+  if (providerId === "openrouter") {
+    return startOpenRouterPublicLogin(workspaceId, siteOrigin);
   }
 
   const session: LoginSession = {
@@ -446,6 +546,16 @@ export function startModelOAuthLogin(
       if (session.events.length > 80) session.events.splice(0, session.events.length - 80);
     },
     prompt(prompt: AuthPrompt): Promise<string> {
+      // Web 端没有 loopback 回调：有 headless 分支时直接选它，避免把 127.0.0.1 登录地址发给用户。
+      const headless =
+        prompt.type === "select" ? HEADLESS_LOGIN_OPTION[providerId] : undefined;
+      if (headless && prompt.type === "select" && prompt.options.some((option) => option.id === headless)) {
+        session.events.push({
+          type: "progress",
+          message: "已使用无需本机回调的登录方式。",
+        });
+        return Promise.resolve(headless);
+      }
       const pending: PendingPrompt = {
         id: crypto.randomUUID(),
         type: prompt.type,
@@ -514,11 +624,16 @@ export function startModelOAuthLogin(
   return snapshot(session);
 }
 
-export function getModelOAuthLoginStatus(
+export async function getModelOAuthLoginStatus(
   workspaceId: string,
   sessionId: string,
-): ModelLoginSessionSnapshot {
-  return snapshot(getSession(workspaceId, sessionId));
+): Promise<ModelLoginSessionSnapshot> {
+  pruneSessions();
+  const session = sessions.get(sessionId);
+  if (session && session.workspaceId === workspaceId) return snapshot(session);
+  const stateless = await getOpenRouterStatus(workspaceId, sessionId);
+  if (stateless) return stateless;
+  throw new ZAgentError("not_found", "登录会话不存在或已过期，请重新开始登录", 404);
 }
 
 export function answerModelOAuthLoginPrompt(
@@ -535,14 +650,29 @@ export function answerModelOAuthLoginPrompt(
   return snapshot(session);
 }
 
-export function cancelModelOAuthLogin(
+export async function cancelModelOAuthLogin(
   workspaceId: string,
   sessionId: string,
-): ModelLoginSessionSnapshot {
-  const session = getSession(workspaceId, sessionId);
-  if (session.status === "running") {
-    session.controller.abort(new Error("Login cancelled"));
-    session.prompt?.reject(new Error("Login cancelled"));
+): Promise<ModelLoginSessionSnapshot> {
+  pruneSessions();
+  const session = sessions.get(sessionId);
+  if (session && session.workspaceId === workspaceId) {
+    if (session.status === "running") {
+      session.controller.abort(new Error("Login cancelled"));
+      session.prompt?.reject(new Error("Login cancelled"));
+    }
+    return snapshot(session);
   }
-  return snapshot(session);
+  // 无状态 OpenRouter 会话：没有服务端资源可取消，授权链接会在有效期内自然失效。
+  const state = await decodeBrowserOauthState(sessionId);
+  if (state && state.workspaceId === workspaceId) {
+    return {
+      sessionId,
+      providerId: state.provider,
+      status: "cancelled",
+      events: [],
+      prompt: null,
+    };
+  }
+  throw new ZAgentError("not_found", "登录会话不存在或已过期，请重新开始登录", 404);
 }

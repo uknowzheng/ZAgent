@@ -12,6 +12,10 @@ const bodySchema = z.object({ provider: z.string().min(1).max(64) });
 export const POST = withErrorHandling(async (req: Request) => {
   const { workspace } = await requireWorkspace();
   const body = bodySchema.parse(await req.json());
-  const snapshot = startModelOAuthLogin(workspace.id, body.provider);
+  const snapshot = await startModelOAuthLogin(
+    workspace.id,
+    body.provider,
+    new URL(req.url).origin,
+  );
   return jsonOk(snapshot);
 });

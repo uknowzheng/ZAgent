@@ -114,8 +114,9 @@ const OAUTH_FLOWS: Record<string, ModelAuthFlow> = {
   anthropic: "browser_manual",
   openai: "browser_manual",
   openrouter: "browser_manual",
-  radius: "browser_manual",
-  "openai-codex": "device_or_browser",
+  // Web 端自动选 headless 设备码分支（见 model-auth-server 的 HEADLESS_LOGIN_OPTION）。
+  radius: "device_code",
+  "openai-codex": "device_code",
 };
 
 export function oauthFlowForProvider(providerId: string): ModelAuthFlow | undefined {

@@ -43,7 +43,8 @@ describe("oauthFlowForProvider", () => {
     expect(oauthFlowForProvider("anthropic")).toBe("browser_manual");
     expect(oauthFlowForProvider("openai")).toBe("browser_manual");
     expect(oauthFlowForProvider("openrouter")).toBe("browser_manual");
-    expect(oauthFlowForProvider("openai-codex")).toBe("device_or_browser");
+    expect(oauthFlowForProvider("radius")).toBe("device_code");
+    expect(oauthFlowForProvider("openai-codex")).toBe("device_code");
     expect(oauthFlowForProvider("deepseek")).toBeUndefined();
     expect(OAUTH_FLOW_LABELS.device_code).toContain("设备码");
   });

@@ -560,11 +560,15 @@ export function ModelLoginPanel() {
                   <p className="text-xs leading-relaxed text-slate-500">
                     {selected.oauth.name}
                     {selected.oauth.isSubscription ? "（订阅账号登录）" : ""}：
-                    {selected.oauth.flow === "device_code"
-                      ? "将显示设备码，打开官方验证页输入即可。"
-                      : selected.oauth.flow === "device_or_browser"
-                        ? "可选择设备码或浏览器跳转，两种都支持。"
-                        : "打开官方登录页完成登录；若浏览器没有自动返回本页，请把跳转后的地址或验证码粘贴到下方。"}
+                    {selected.id === "openrouter"
+                      ? "点击下方按钮打开 OpenRouter 官方登录；登录完成后会自动回到 ZAgent 并保存凭据，无需本机回调。"
+                      : selected.id === "openai"
+                        ? "OpenAI ChatGPT 官方登录只支持本机回调（127.0.0.1:1455），浏览器停在该地址是正常的：复制地址栏完整链接粘贴到下方即可完成登录。"
+                        : selected.oauth.flow === "device_code"
+                          ? "将显示设备码，打开官方验证页输入即可。"
+                          : selected.oauth.flow === "device_or_browser"
+                            ? "可选择设备码或浏览器跳转，两种都支持。"
+                            : "打开官方登录页完成登录；若浏览器没有自动返回本页，请把跳转后的地址或验证码粘贴到下方。"}
                   </p>
 
                   {!sessionForSelected && (
