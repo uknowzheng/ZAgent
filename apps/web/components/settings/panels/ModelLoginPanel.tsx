@@ -18,10 +18,11 @@ import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
 import { Textarea } from "@/components/ui/textarea";
 
+type AuthMethod = "api_key" | "oauth";
+
 function isOAuthCredential(entry: ModelProviderCatalogEntry): boolean {
   return Boolean(
     entry.credential &&
-      !entry.credential.platform &&
       (entry.credential.type === "oauth" || entry.credential.source === "oauth"),
   );
 }
@@ -30,11 +31,6 @@ function credentialLabel(entry: ModelProviderCatalogEntry): string | null {
   if (!entry.credential) return null;
   if (isOAuthCredential(entry)) return "已登录 · OAuth";
   return "已配置 · API Key";
-}
-
-/** 是否为用户个人配置（平台预置密钥不算，删除按钮也不对它生效）。 */
-function isUserCredential(entry: ModelProviderCatalogEntry): boolean {
-  return Boolean(entry.credential && !entry.credential.platform);
 }
 
 function expiresText(iso: string | null | undefined): string | null {
@@ -67,11 +63,10 @@ function parseEnvJson(text: string): Record<string, string> | undefined {
 
 /**
  * 模型管理：pi-ai 全部内置 Provider（左列表）与凭据配置（右）。
- * 登录方式：粘贴 API Key / Token（加密保存到工作区，Agent 每轮注入），或支持 OAuth 的 Provider
- * 走官方网页登录（设备码 / 浏览器跳转，由 pi-ai 登录流驱动，两端静态注册流程）。
- * 配置只有 OAuth 与 API Key 两种状态：已配置的 Provider 只展示状态卡，不展示 API Key 设置、也
- * 不提供个人 API Key 入口；登录表单只出现在未配置的 Provider 上。OAuth 状态卡有「退出登录」，
- * 个人密钥需更换时先删除凭据。此面板不展示支持的模型列表（在 Agent 设置里选）。
+ * 每个 Provider 的登录方式是二选一：API Key / Token 或官方网页登录（OAuth）。
+ * 所有凭据都保存在当前用户的工作区（加密），不走平台预置密钥。
+ * API Key 已配置时直接用输入框回填，可修改后保存；OAuth 已登录只提供退出登录。
+ * 此面板不展示支持的模型列表（在 Agent 设置里选）。
  */
 export function ModelLoginPanel() {
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
@@ -85,6 +80,9 @@ export function ModelLoginPanel() {
 
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [envJson, setEnvJson] = useState("");
+  /** 当前 Provider 的配置方式：API Key 或 OAuth（二选一）。 */
+  const [method, setMethod] = useState<AuthMethod>("api_key");
+  const [showKey, setShowKey] = useState(false);
   const [savingKey, setSavingKey] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
@@ -144,6 +142,18 @@ export function ModelLoginPanel() {
     setNoticeTone(tone);
     setNotice(text);
   }, []);
+
+  // Provider / 凭据变化时回填：已 OAuth 登录切到 OAuth，已保存 API Key 时把 Key 填进输入框；
+  // 仅支持 OAuth 的 Provider（如 GitHub Copilot）默认落在 OAuth，避免出现空白面板。
+  useEffect(() => {
+    if (!selected) return;
+    setMethod(isOAuthCredential(selected) || !selected.apiKey ? "oauth" : "api_key");
+    setApiKeyInput(
+      selected.credential?.type === "api_key" ? (selected.credential.keyValue ?? "") : "",
+    );
+    setEnvJson(selected.credential?.env ? JSON.stringify(selected.credential.env) : "");
+    setShowKey(false);
+  }, [selected]);
 
   // OAuth 会话轮询（设备码等待、浏览器登录回调中…）
   const sessionId = session?.sessionId ?? null;
@@ -212,11 +222,15 @@ export function ModelLoginPanel() {
     }
     setSavingKey(true);
     try {
+      const wasConfigured = selected.credential?.type === "api_key";
       await api.modelAuth.saveApiKey({ provider: selected.id, apiKey: key, env });
-      setApiKeyInput("");
-      setEnvJson("");
       await refreshCatalog();
-      showNotice(`${selected.name} 的 API Key 已保存。可在「Agent 设置」选择该 Provider 的模型。`, "success");
+      showNotice(
+        wasConfigured
+          ? `${selected.name} 的 API Key 已更新。`
+          : `${selected.name} 的 API Key 已保存。可在「Agent 设置」选择该 Provider 的模型。`,
+        "success",
+      );
     } catch (error) {
       showNotice(error instanceof Error ? error.message : "保存失败", "error");
     } finally {
@@ -302,13 +316,12 @@ export function ModelLoginPanel() {
   return (
     <div className="flex h-full flex-col gap-4">
       <p className="text-xs leading-relaxed text-slate-500">
-        支持 pi-ai 内置 Provider 的全部模型。配置只有两种：
+        支持 pi-ai 内置 Provider 的全部模型。每个 Provider 的配置方式二选一：
         <strong className="font-medium text-slate-700"> API Key / Token </strong>
         或
         <strong className="font-medium text-slate-700"> 官方网页登录（OAuth）</strong>
-        。未配置的 Provider 可粘贴 API Key 保存（加密存入当前工作区），支持 OAuth 的也可走官方网页登录
-        （设备码 / 浏览器跳转）。已配置的 Provider 只展示状态卡，不再提供个人 API Key 入口；
-        OAuth 状态卡可「退出登录」，个人密钥更换时先删除凭据。配置后在「Agent 设置」里即可选择对应模型。
+        。凭据都加密保存在你自己的账号（工作区）里：API Key 会回填到输入框，可随时修改；
+        OAuth 登录后只提供退出登录。配置后在「Agent 设置」里即可选择对应模型。
       </p>
 
       {catalog && !catalog.credentialsReady && !migrationBannerDismissed && (
@@ -358,7 +371,7 @@ export function ModelLoginPanel() {
                     </span>
                   </span>
                   {status ? (
-                    <Badge variant={isUserCredential(entry) ? "success" : "secondary"}>{status}</Badge>
+                    <Badge variant="success">{status}</Badge>
                   ) : (
                     <span className="shrink-0 text-[11px] text-slate-400">
                       {entry.modelCount} 模型
@@ -384,16 +397,14 @@ export function ModelLoginPanel() {
                 <span className="font-mono text-xs text-slate-400">{selected.id}</span>
                 <Badge variant="secondary">{selected.modelCount} 个模型</Badge>
                 {credentialLabel(selected) && (
-                  <Badge variant={isUserCredential(selected) ? "success" : "secondary"}>
-                    {credentialLabel(selected)}
-                  </Badge>
+                  <Badge variant="success">{credentialLabel(selected)}</Badge>
                 )}
                 {selected.credential?.keyHint && (
                   <span className="font-mono text-[11px] text-slate-400">
                     {selected.credential.keyHint}
                   </span>
                 )}
-                {isUserCredential(selected) && (
+                {selected.credential?.type === "api_key" && (
                   <Button
                     variant="outline"
                     size="sm"
@@ -402,34 +413,88 @@ export function ModelLoginPanel() {
                     disabled={loggingOut}
                   >
                     {loggingOut ? <Spinner className="size-3.5" /> : null}
-                    {isOAuthCredential(selected) ? "退出登录" : "删除凭据"}
+                    删除凭据
                   </Button>
                 )}
               </div>
 
               {selected.note && <p className="text-xs leading-relaxed text-amber-600">{selected.note}</p>}
 
-              {/* API Key / Token 配置：仅未配置时展示表单；已配置（OAuth / API Key）只展示状态卡。 */}
-              {selected.apiKey && !selected.credential ? (
+              {/* 配置方式二选一：未登录 / 已保存 Key 时可在 API Key 与 OAuth 间切换；
+                  OAuth 已登录后不再展示切换与个人 API Key，只保留状态和退出登录。 */}
+              {selected.apiKey && selected.oauth && !isOAuthCredential(selected) && (
+                <div
+                  role="tablist"
+                  aria-label="模型登录方式"
+                  className="inline-flex rounded-lg border border-slate-200 bg-white p-1"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={method === "api_key"}
+                    onClick={() => setMethod("api_key")}
+                    className={cn(
+                      "rounded-md px-3 py-1.5 text-xs font-medium transition",
+                      method === "api_key"
+                        ? "bg-brand-50 text-brand-700 ring-1 ring-brand-200"
+                        : "text-slate-500 hover:text-slate-700",
+                    )}
+                  >
+                    API Key
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={method === "oauth"}
+                    onClick={() => setMethod("oauth")}
+                    className={cn(
+                      "rounded-md px-3 py-1.5 text-xs font-medium transition",
+                      method === "oauth"
+                        ? "bg-brand-50 text-brand-700 ring-1 ring-brand-200"
+                        : "text-slate-500 hover:text-slate-700",
+                    )}
+                  >
+                    OAuth 登录
+                  </button>
+                </div>
+              )}
+
+              {/* API Key：未配置时空白输入框；已配置时把保存的 Key 回填，可直接修改后保存。 */}
+              {method === "api_key" && selected.apiKey && (
                 <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-                  <p className="text-xs font-semibold text-ink-900">使用 API Key / Token</p>
+                  <p className="text-xs font-semibold text-ink-900">API Key / Token</p>
                   <Field
                     label="API Key"
                     htmlFor="model-auth-apikey"
-                    hint={`粘贴 ${selected.name} 的密钥（${selected.apiKey.name}）；将加密保存，Agent 每轮按工作区注入。保存即完成该 Provider 配置。`}
+                    hint={
+                      selected.credential?.type === "api_key"
+                        ? `已保存 ${selected.name} 的 API Key，可直接修改后保存（加密存入当前工作区）。`
+                        : `粘贴 ${selected.name} 的密钥（${selected.apiKey.name}）；将加密保存到当前工作区，Agent 每轮注入。`
+                    }
                   >
-                    <Input
-                      id="model-auth-apikey"
-                      type="password"
-                      autoComplete="off"
-                      value={apiKeyInput}
-                      onChange={(e) => setApiKeyInput(e.target.value)}
-                      placeholder={
-                        selected.apiKey.envVars[0]
-                          ? `粘贴密钥（或对应环境变量 ${selected.apiKey.envVars[0]} 的值）`
-                          : "粘贴 API Key / Token"
-                      }
-                    />
+                    <div className="flex gap-2">
+                      <Input
+                        id="model-auth-apikey"
+                        type={showKey ? "text" : "password"}
+                        autoComplete="off"
+                        value={apiKeyInput}
+                        onChange={(e) => setApiKeyInput(e.target.value)}
+                        placeholder={
+                          selected.apiKey.envVars[0]
+                            ? `粘贴密钥（或对应环境变量 ${selected.apiKey.envVars[0]} 的值）`
+                            : "粘贴 API Key / Token"
+                        }
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0"
+                        onClick={() => setShowKey((value) => !value)}
+                      >
+                        {showKey ? "隐藏" : "显示"}
+                      </Button>
+                    </div>
                   </Field>
                   <Field
                     label="高级环境变量（可选，JSON）"
@@ -446,10 +511,17 @@ export function ModelLoginPanel() {
                   </Field>
                   <Button size="sm" onClick={() => void saveApiKey()} disabled={savingKey || !apiKeyInput.trim()}>
                     {savingKey && <Spinner className="size-3.5" />}
-                    {savingKey ? "保存中…" : "保存 API Key"}
+                    {savingKey
+                      ? "保存中…"
+                      : selected.credential?.type === "api_key"
+                        ? "保存修改"
+                        : "保存 API Key"}
                   </Button>
                 </div>
-              ) : isOAuthCredential(selected) ? (
+              )}
+
+              {/* OAuth 已登录：只展示状态与退出登录，不再展示 Key。 */}
+              {method === "oauth" && isOAuthCredential(selected) && (
                 <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
                   <p className="text-xs font-semibold text-ink-900">已通过 OAuth 登录</p>
                   <p className="text-xs leading-relaxed text-slate-500">
@@ -468,20 +540,9 @@ export function ModelLoginPanel() {
                     退出登录
                   </Button>
                 </div>
-              ) : selected.apiKey && selected.credential ? (
-                <div className="space-y-1 rounded-xl border border-slate-200 bg-white p-4">
-                  <p className="text-xs font-semibold text-ink-900">已配置 API Key</p>
-                  <p className="text-xs leading-relaxed text-slate-500">
-                    {isUserCredential(selected)
-                      ? `已保存 ${selected.name} 的 API Key${
-                          selected.credential.keyHint ? `（${selected.credential.keyHint}）` : ""
-                        }（加密存入当前工作区），可直接在「Agent 设置」选用该 Provider 的模型。如需更换，点击右上角「删除凭据」后重新填写。`
-                      : `已配置 API Key${
-                          selected.credential.keyHint ? `（${selected.credential.keyHint}）` : ""
-                        }，可直接在「Agent 设置」选用该 Provider 的模型。`}
-                  </p>
-                </div>
-              ) : selected.oauth ? null : (
+              )}
+
+              {!selected.apiKey && !selected.oauth && (
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
                   <p className="text-xs leading-relaxed text-slate-500">
                     该 Provider 暂无可用的登录方式，请改用其它 Provider 的模型。
@@ -489,10 +550,13 @@ export function ModelLoginPanel() {
                 </div>
               )}
 
-              {/* 官方网页登录：仅未配置且 Provider 支持 OAuth 时展示；已配置只看状态卡。 */}
-              {selected.oauth && !selected.credential && (
+              {/* 官方网页登录：选择 OAuth 方式且尚未登录时展示；已登录只展示状态与退出登录。 */}
+              {method === "oauth" && selected.oauth && !isOAuthCredential(selected) && (
                 <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                   <p className="text-xs font-semibold text-ink-900">官方网页登录</p>
+                  {selected.credential?.type === "api_key" && (
+                    <Notice tone="info">登录成功后将替换当前保存的 API Key 配置。</Notice>
+                  )}
                   <p className="text-xs leading-relaxed text-slate-500">
                     {selected.oauth.name}
                     {selected.oauth.isSubscription ? "（订阅账号登录）" : ""}：

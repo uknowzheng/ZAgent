@@ -29,7 +29,6 @@ export interface Env {
   WORKSPACE: DurableObjectNamespace;
   R2: R2Bucket;
   DB: D1Database;           // 可选：元数据镜像
-  OPENAI_API_KEY: string;
   TOKEN_ENC_KEY: string;
 }
 

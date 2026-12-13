@@ -119,9 +119,11 @@ export default {
 
 ```bash
 wrangler secret put AGENT_JWT_SECRET
-wrangler secret put OPENAI_API_KEY
 wrangler secret put TOKEN_ENC_KEY
 ```
+
+> 模型凭据（API Key / OAuth）不放在 Worker 环境变量里：每个用户在「模型管理」保存到自己的工作区，
+> Worker 按工作区从 `model_credentials` 读取并注入。
 
 ### 4.4 本地开发
 

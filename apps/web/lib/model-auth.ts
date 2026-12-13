@@ -33,11 +33,13 @@ export interface ModelCredentialStatus {
   expiresAt?: string | null;
   /** API Key 的末 4 位提示，如 "••••1234"。 */
   keyHint?: string;
-  /** 平台环境变量里的密钥（非工作区个人配置）：Web 服务端 env 探测到 OPENAI_API_KEY 等时合成。 */
-  platform?: boolean;
+  /** 已保存的 API Key 明文：仅用于面板输入框回填（工作区主人自己可见）。 */
+  keyValue?: string;
+  /** 保存 API Key 时附带的高级环境变量，用于回填。 */
+  env?: Record<string, string>;
   /**
-   * 工作区个人凭据的来源：OAuth 网页登录标 "oauth"，面板据此不再展示 API Key 设置；
-   * API Key 保存标 "api_key"。平台合成凭据不填。
+   * 工作区个人凭据的来源：OAuth 网页登录标 "oauth"，面板据此只展示登录/退出；
+   * API Key 保存标 "api_key"。所有模型配置都保存在用户自己的工作区里。
    */
   source?: "api_key" | "oauth";
 }

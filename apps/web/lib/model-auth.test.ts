@@ -134,30 +134,6 @@ describe("catalogModelOptions / sortCatalogProviders", () => {
     expect(options[0]?.description).toContain("已登录（OAuth）");
   });
 
-  it("labels platform-preconfigured keys as 已配置（API Key）", () => {
-    const catalog: ModelCatalog = {
-      credentialsReady: true,
-      providers: [
-        entry({
-          id: "openrouter",
-          name: "OpenRouter",
-          models: ["openai/gpt-4.1-mini"],
-          modelCount: 1,
-          credential: {
-            type: "api_key",
-            updatedAt: "2026-01-01T00:00:00Z",
-            keyHint: "••••1234",
-            platform: true,
-          },
-        }),
-      ],
-    };
-    const options = catalogModelOptions(catalog);
-    expect(options).toHaveLength(1);
-    expect(options[0]?.description).toContain("已配置（API Key）");
-    expect(options[0]?.value).toBe("openrouter::openai/gpt-4.1-mini");
-  });
-
   it("sorts logged-in providers first, then by model count desc", () => {
     const sorted = sortCatalogProviders([
       entry({ id: "a", modelCount: 5 }),

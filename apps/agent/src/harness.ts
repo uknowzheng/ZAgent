@@ -5,7 +5,6 @@ import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import type { CredentialStore } from "@earendil-works/pi-ai";
 import {
-  DEFAULT_OPENAI_MODEL,
   DEFAULT_OPENROUTER_MODEL,
   withFreeOpenRouterModels,
 } from "./chat-model.js";
@@ -26,19 +25,9 @@ import { createUiExtension } from "./tools/ui.js";
 // 与 Web 端一致；支持 OAuth 登录的 Provider 凭据在此原样交给 pi-ai 派生。
 registerBunOAuthFlows();
 
-export function buildModels(env: Env, credentials?: CredentialStore): MutableModels {
-  // pi-ai 的 provider 从 process.env 读取密钥；Workers 的 nodejs_compat 下 process.env 可写。
-  const processLike = (globalThis as { process?: { env?: Record<string, string | undefined> } })
-    .process;
-  if (processLike?.env) {
-    try {
-      if (env.OPENAI_API_KEY) processLike.env.OPENAI_API_KEY = env.OPENAI_API_KEY;
-      if (env.OPENROUTER_API_KEY) processLike.env.OPENROUTER_API_KEY = env.OPENROUTER_API_KEY;
-    } catch {
-      // process.env 不可写时，依赖 provider 的显式凭据配置
-    }
-  }
-
+export function buildModels(_env: Env, credentials?: CredentialStore): MutableModels {
+  // 不在 process.env 里注入平台密钥：所有模型凭据都由工作区「模型管理」保存，
+  // 通过 CredentialStore 注入；未配置的 Provider 由 pi-ai 报「未登录」，上层转成友好提示。
   const models = createModels(credentials ? { credentials } : undefined);
   models.setProvider(openaiProvider());
   // 补注册免费模型（静态目录没有 :free 条目）并封顶付费模型 maxTokens，防 402 预扣爆表。
@@ -71,12 +60,22 @@ export function registerModelProvider(models: MutableModels, providerId: string)
   return true;
 }
 
-/** 有 OpenRouter 密钥时默认走 OpenRouter（未配置 AGENT_MODEL 时为免费路由 openrouter/free），否则回退直连 OpenAI。 */
+/**
+ * 未配置主 Agent 模型时的默认模型：只认 AGENT_MODEL（规范写法 provider::模型 或 OpenRouter 模型 id），
+ * 不再根据平台密钥切换通道；凭据缺失时由下层报「未登录」。
+ */
 export function resolveModel(env: Env) {
-  if (env.OPENROUTER_API_KEY) {
-    return { provider: "openrouter", modelId: env.AGENT_MODEL ?? DEFAULT_OPENROUTER_MODEL };
+  const configured = env.AGENT_MODEL?.trim();
+  if (configured) {
+    const separator = configured.indexOf("::");
+    if (separator > 0) {
+      const provider = configured.slice(0, separator).trim();
+      const modelId = configured.slice(separator + 2).trim();
+      if (provider && modelId) return { provider, modelId };
+    }
+    return { provider: "openrouter", modelId: configured };
   }
-  return { provider: "openai", modelId: env.AGENT_MODEL ?? DEFAULT_OPENAI_MODEL };
+  return { provider: "openrouter", modelId: DEFAULT_OPENROUTER_MODEL };
 }
 
 export function buildRegistry(env: Env, runtime: AgentRuntimeContext) {

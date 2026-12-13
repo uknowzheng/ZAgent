@@ -236,6 +236,10 @@ export class SupabaseModelCredentialStore implements CredentialStore {
         const parsed = JSON.parse(await decryptSecret(row.credential_enc)) as Credential;
         if (parsed.type === "api_key" && parsed.key) {
           status.keyHint = `••••${parsed.key.slice(-4)}`;
+          status.keyValue = parsed.key;
+          if (parsed.env && typeof parsed.env === "object" && !Array.isArray(parsed.env)) {
+            status.env = parsed.env;
+          }
         }
         if (parsed.type === "oauth") {
           status.type = "oauth";
@@ -258,13 +262,7 @@ export class SupabaseModelCredentialStore implements CredentialStore {
   }
 }
 
-/** 平台预置密钥的服务端环境变量（部署在 Vercel；Web 进程存在同名变量时按已配置 API Key 合成）。 */
-const PLATFORM_ENV_KEYS: Record<string, string> = {
-  openai: "OPENAI_API_KEY",
-  openrouter: "OPENROUTER_API_KEY",
-};
-
-/** 组装目录：pi-ai 全部内置 Provider + 当前工作区登录状态（个人凭据优先，其次平台预置密钥）。 */
+/** 组装目录：pi-ai 全部内置 Provider + 当前工作区已保存的凭据（OAuth / API Key）。 */
 export async function buildModelCatalog(workspaceId: string): Promise<ModelCatalog> {
   const store = new SupabaseModelCredentialStore(workspaceId);
   const [statuses, credentialsReady] = await Promise.all([store.statuses(), store.ready()]);
@@ -278,19 +276,7 @@ export async function buildModelCatalog(workspaceId: string): Promise<ModelCatal
     }
     const apiKey = provider.auth.apiKey;
     const oauth = provider.auth.oauth;
-    const platformEnvName = PLATFORM_ENV_KEYS[provider.id];
-    let credential = statuses.get(provider.id) ?? null;
-    if (!credential && platformEnvName) {
-      const platformKey = process.env[platformEnvName]?.trim();
-      if (platformKey) {
-        credential = {
-          type: "api_key",
-          updatedAt: new Date().toISOString(),
-          keyHint: `••••${platformKey.slice(-4)}`,
-          platform: true,
-        };
-      }
-    }
+    const credential = statuses.get(provider.id) ?? null;
     providers.push({
       id: provider.id,
       name: provider.name,

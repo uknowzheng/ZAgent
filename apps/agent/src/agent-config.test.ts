@@ -46,7 +46,7 @@ describe("resolveMainAgentRuntime", () => {
 
   it("uses the configured persona, model and tool subset", () => {
     const runtime = resolveMainAgentRuntime(
-      makeEnv({ OPENROUTER_API_KEY: "sk-test" }),
+      makeEnv(),
       {
         name: "小助手",
         model: "openai/gpt-4.1-mini",
@@ -84,7 +84,7 @@ describe("resolveMainAgentRuntime", () => {
 
 describe("resolveConfigModel", () => {
   it("prefixes bare names for OpenRouter and passes full ids through", () => {
-    const env = makeEnv({ OPENROUTER_API_KEY: "sk-test" });
+    const env = makeEnv();
     expect(resolveConfigModel(env, "gpt-4.1-mini")).toEqual({
       provider: "openrouter",
       modelId: "openai/gpt-4.1-mini",
@@ -106,10 +106,10 @@ describe("resolveConfigModel", () => {
     });
   });
 
-  it("uses direct openai without an OpenRouter key; blank means unset", () => {
+  it("routes legacy bare names to OpenRouter; blank means unset", () => {
     expect(resolveConfigModel(makeEnv(), "gpt-4.1-mini")).toEqual({
-      provider: "openai",
-      modelId: "gpt-4.1-mini",
+      provider: "openrouter",
+      modelId: "openai/gpt-4.1-mini",
     });
     expect(resolveConfigModel(makeEnv(), "  ")).toBeUndefined();
     expect(resolveConfigModel(makeEnv(), null)).toBeUndefined();
