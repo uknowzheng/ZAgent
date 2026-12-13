@@ -4,7 +4,7 @@
 |---|---|
 | 项目名称 | ZAgent —— 面向个人用户的 Web 端 AI Agent 工作台 |
 | 在线测试链接 | **https://zagent-web.vercel.app** |
-| 代码链接（GitHub） | **https://github.com/uknowzheng/ZAgent**（`main` 分支） |
+| 代码链接（GitHub） | https://github.com/uknowzheng/ZAgent （`main` 分支） |
 | Agent Worker | https://zagent-agent.sonic2008123.workers.dev |
 | 作者 GitHub | https://github.com/uknowzheng |
 
