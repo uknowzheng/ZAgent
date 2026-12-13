@@ -57,7 +57,8 @@ function parseEnvJson(text: string): Record<string, string> | undefined {
  * 模型管理：pi-ai 全部内置 Provider（左列表）与凭据配置（右）。
  * 每个 Provider 分别粘贴 API Key / Token 即可（加密保存到工作区，Agent 每轮注入）；
  * 不再提供官方网页登录（OAuth 派生在打包环境不可靠，见 lib/model-auth.ts）。
- * 存量已通过 OAuth 登录的 Provider（credential.source === "oauth"）只展示登录状态，不再展示 API Key 设置。
+ * 已配置的 Provider（OAuth 登录 / 个人 API Key / 平台通道）默认只展示状态卡，不直接展示 API Key 设置；
+ * 需要更换密钥或用个人 Key 覆盖平台通道时，点状态卡上的按钮展开表单。
  */
 export function ModelLoginPanel() {
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
@@ -74,6 +75,8 @@ export function ModelLoginPanel() {
   const [savingKey, setSavingKey] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
+  /** 已配置 Provider 默认收起 API Key 表单；点状态卡按钮（更换 / 使用个人 API Key）才展开。切换 Provider 时重置。 */
+  const [showApiKeyForm, setShowApiKeyForm] = useState(false);
   const [modelQuery, setModelQuery] = useState("");
 
   const refreshCatalog = useCallback(async () => {
@@ -130,6 +133,7 @@ export function ModelLoginPanel() {
     setSelectedId(id);
     setApiKeyInput("");
     setEnvJson("");
+    setShowApiKeyForm(false);
     setModelQuery("");
   }
 
@@ -152,6 +156,7 @@ export function ModelLoginPanel() {
       await api.modelAuth.saveApiKey({ provider: selected.id, apiKey: key, env });
       setApiKeyInput("");
       setEnvJson("");
+      setShowApiKeyForm(false);
       await refreshCatalog();
       showNotice(`${selected.name} 的 API Key 已保存。可在「Agent 设置」选择该 Provider 的模型。`, "success");
     } catch (error) {
@@ -185,9 +190,10 @@ export function ModelLoginPanel() {
   return (
     <div className="flex h-full flex-col gap-4">
       <p className="text-xs leading-relaxed text-slate-500">
-        支持 pi-ai 内置 Provider 的全部模型；每个 Provider
-        <strong className="font-medium text-slate-700"> 分别粘贴官方 API Key / Token </strong>
-        保存即可（加密存入当前工作区，不需要网页登录）。配置后在「Agent 设置」里即可选择对应模型。
+        支持 pi-ai 内置 Provider 的全部模型；未配置的 Provider
+        <strong className="font-medium text-slate-700"> 粘贴官方 API Key / Token </strong>
+        保存即可（加密存入当前工作区，不需要网页登录）。已配置的 Provider 不再展示填写入口，需要更换时在状态卡点「更换」。
+        配置后在「Agent 设置」里即可选择对应模型。
       </p>
 
       {catalog && !catalog.credentialsReady && !migrationBannerDismissed && (
@@ -288,18 +294,15 @@ export function ModelLoginPanel() {
 
               {selected.note && <p className="text-xs leading-relaxed text-amber-600">{selected.note}</p>}
 
-              {selected.platformDefault && !isUserCredential(selected) && (
+              {selected.platformDefault && !selected.credential && (
                 <p className="text-xs leading-relaxed text-slate-500">
-                  {selected.credential?.platform
-                    ? `平台环境变量 ${selected.id === "openai" ? "OPENAI_API_KEY" : "OPENROUTER_API_KEY"} 已配置${
-                        selected.credential.keyHint ? `（${selected.credential.keyHint}）` : ""
-                      }，可直接在「Agent 设置」选用该 Provider 的模型；保存个人 API Key 后将改用你的工作区凭据。`
-                    : "平台默认通道：使用 Agent Worker 服务端环境变量中的密钥（OPENAI_API_KEY / OPENROUTER_API_KEY），配置后无需个人登录即可在「Agent 设置」选用该 Provider 的模型；保存个人 API Key 后将改用你的工作区凭据。"}
+                  平台默认通道：使用 Agent Worker 服务端环境变量中的密钥（OPENAI_API_KEY / OPENROUTER_API_KEY），
+                  可直接在「Agent 设置」选用该 Provider 的模型；保存个人 API Key 后将改用你的工作区凭据。
                 </p>
               )}
 
-              {/* API Key / Token 配置 */}
-              {selected.apiKey && selected.credential?.source !== "oauth" ? (
+              {/* API Key / Token 配置：未配置时直接展示表单；已配置（OAuth 登录 / 个人 API Key / 平台通道）默认只展示状态卡，点「更换 / 使用个人 API Key」才展开表单。 */}
+              {selected.apiKey && (!selected.credential || showApiKeyForm) ? (
                 <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                   <p className="text-xs font-semibold text-ink-900">使用 API Key / Token</p>
                   <Field
@@ -333,18 +336,56 @@ export function ModelLoginPanel() {
                       placeholder='{"AWS_REGION":"us-east-1"}'
                     />
                   </Field>
-                  <Button size="sm" onClick={() => void saveApiKey()} disabled={savingKey || !apiKeyInput.trim()}>
-                    {savingKey && <Spinner className="size-3.5" />}
-                    {savingKey ? "保存中…" : "保存 API Key"}
-                  </Button>
+                  <div className="flex gap-2">
+                    <Button size="sm" onClick={() => void saveApiKey()} disabled={savingKey || !apiKeyInput.trim()}>
+                      {savingKey && <Spinner className="size-3.5" />}
+                      {savingKey ? "保存中…" : "保存 API Key"}
+                    </Button>
+                    {selected.credential && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setShowApiKeyForm(false);
+                          setApiKeyInput("");
+                          setEnvJson("");
+                        }}
+                        disabled={savingKey}
+                      >
+                        收起
+                      </Button>
+                    )}
+                  </div>
                 </div>
               ) : selected.credential?.source === "oauth" ? (
                 <div className="space-y-1 rounded-xl border border-slate-200 bg-white p-4">
                   <p className="text-xs font-semibold text-ink-900">已通过 OAuth 登录</p>
                   <p className="text-xs leading-relaxed text-slate-500">
                     该 Provider 已登录，无需再填写 API Key / Token，模型可直接在「Agent 设置」中选用。
-                    如需改用个人 API Key，请先点击右上角「删除凭据」，再重新粘贴保存。
                   </p>
+                  {selected.apiKey && (
+                    <Button variant="outline" size="sm" className="mt-2" onClick={() => setShowApiKeyForm(true)}>
+                      改用 API Key
+                    </Button>
+                  )}
+                </div>
+              ) : selected.apiKey && selected.credential ? (
+                <div className="space-y-1 rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs font-semibold text-ink-900">
+                    {selected.credential.platform ? "平台已配置" : "已配置 API Key"}
+                  </p>
+                  <p className="text-xs leading-relaxed text-slate-500">
+                    {selected.credential.platform
+                      ? `平台环境变量 ${selected.id === "openai" ? "OPENAI_API_KEY" : "OPENROUTER_API_KEY"} 已配置${
+                          selected.credential.keyHint ? `（${selected.credential.keyHint}）` : ""
+                        }，可直接在「Agent 设置」选用该 Provider 的模型。`
+                      : `已保存 ${selected.name} 的 API Key${
+                          selected.credential.keyHint ? `（${selected.credential.keyHint}）` : ""
+                        }（加密存入当前工作区），可直接在「Agent 设置」选用该 Provider 的模型。`}
+                  </p>
+                  <Button variant="outline" size="sm" className="mt-2" onClick={() => setShowApiKeyForm(true)}>
+                    {selected.credential.platform ? "使用个人 API Key" : "更换 API Key"}
+                  </Button>
                 </div>
               ) : (
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
