@@ -311,7 +311,7 @@ export function ModelLoginPanel() {
         保存（加密存入当前工作区）；支持 OAuth 的 Provider 也可走
         <strong className="font-medium text-slate-700"> 官方网页登录</strong>
         （设备码 / 浏览器跳转）。已配置的 Provider 不再展示填写入口，也不再提供个人 API Key 入口；
-        已 OAuth 登录的用右上角「退出登录」，个人密钥更换时先删除凭据。配置后在「Agent 设置」里即可选择对应模型。
+        已 OAuth 登录的用「退出登录」，个人密钥更换时先删除凭据。配置后在「Agent 设置」里即可选择对应模型。
       </p>
 
       {catalog && !catalog.credentialsReady && !migrationBannerDismissed && (
@@ -460,15 +460,23 @@ export function ModelLoginPanel() {
                   </Button>
                 </div>
               ) : isOAuthCredential(selected) ? (
-                <div className="space-y-1 rounded-xl border border-slate-200 bg-white p-4">
+                <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
                   <p className="text-xs font-semibold text-ink-900">已通过 OAuth 登录</p>
                   <p className="text-xs leading-relaxed text-slate-500">
                     该 Provider 已登录，无需再填写 API Key / Token，模型可直接在「Agent 设置」中选用。
-                    如需退出登录，点击右上角「退出登录」。
                     {expiresText(selected.credential?.expiresAt)
                       ? ` ${expiresText(selected.credential?.expiresAt)}`
                       : ""}
                   </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setConfirmLogout(true)}
+                    disabled={loggingOut}
+                  >
+                    {loggingOut ? <Spinner className="size-3.5" /> : null}
+                    退出登录
+                  </Button>
                 </div>
               ) : selected.apiKey && selected.credential ? (
                 <div className="space-y-1 rounded-xl border border-slate-200 bg-white p-4">
