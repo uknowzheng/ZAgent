@@ -474,6 +474,8 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
                   )}
                   title="拖拽可移动到文件夹或调整顺序"
                 >
+                  {/* 与文件夹的展开箭头同宽，保证会话 / 文件与同级文件夹的文字对齐，子级缩进直观。 */}
+                  <span className="size-5 shrink-0" aria-hidden="true" />
                   {busy ? (
                     <span className="flex w-4 shrink-0 justify-center">
                       <Spinner className="h-3 w-3 shrink-0 text-brand-600" />
@@ -536,6 +538,8 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
                   )}
                   title={`${file.name}（点击下载，或拖到文件夹 / 根目录移动）`}
                 >
+                  {/* 与文件夹的展开箭头同宽，保持同级文字对齐。 */}
+                  <span className="size-5 shrink-0" aria-hidden="true" />
                   {busyFileIds?.has(file.id) ? (
                     <span className="flex w-4 shrink-0 justify-center">
                       <Spinner className="h-3 w-3 shrink-0 text-brand-600" />
