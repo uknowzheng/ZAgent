@@ -1,3 +1,4 @@
+import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
 import { createModels, type MutableModels, type Provider } from "@earendil-works/pi-ai/models";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
@@ -20,9 +21,10 @@ import { createSubagentExtension } from "./tools/subagent.js";
 import { todoExtension } from "./tools/todo.js";
 import { createUiExtension } from "./tools/ui.js";
 
-// 模型凭据只走 API Key / Token（见 model-credentials.ts 的归一化）：绝不让 pi-ai 走
-// OAuth 派生（toAuth/refresh）——它要动态 import OAuth 模块，打包后
-// import.meta.url 不可靠，会报 "auth derivation failed … endsWith"。
+// Workers 打包后 pi-ai 的变量动态 import 无法解析（import.meta.url 为 undefined），
+// OAuth 凭据派生（toAuth/refresh）会直接崩。静态注册全部 OAuth 流程让 lazyOAuth 走打包内模块，
+// 与 Web 端一致；支持 OAuth 登录的 Provider 凭据在此原样交给 pi-ai 派生。
+registerBunOAuthFlows();
 
 export function buildModels(env: Env, credentials?: CredentialStore): MutableModels {
   // pi-ai 的 provider 从 process.env 读取密钥；Workers 的 nodejs_compat 下 process.env 可写。

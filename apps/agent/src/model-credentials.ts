@@ -1,11 +1,10 @@
 /**
  * 工作区级 pi-ai CredentialStore（Supabase model_credentials 表）。
  *
- * Web 端「模型管理」按 Provider 分别保存 API Key / Token（整个 Credential JSON AES-GCM 加密）；
- * Worker 侧 Models 通过本 Store 读取并注入。只认 API Key 形态：存量 OAuth 行在读路径上
- * 归一 —— OpenRouter 网页登录的 access 本就是永久 API Key，转成 api_key；其它
- * Provider 的订阅 OAuth 凭据直接作废（返回未登录）。这样 pi-ai 永远不会走 OAuth
- * 派生（toAuth/refresh 要动态 import，打包环境会报 derivation failed）。
+ * Web 端「模型管理」按 Provider 分别保存 API Key / Token 或 OAuth 登录凭据
+ * （整个 Credential JSON AES-GCM 加密）；Worker 侧 Models 通过本 Store 读取并注入。
+ * OAuth 凭据原样交给 pi-ai 派生 / 刷新：两端均已静态注册 `registerBunOAuthFlows()`，
+ * 不走变量动态 import，因此打包环境下不会报 derivation failed。
  * 表未迁移（0002 未执行）时 read/list 降级为空，不影响平台默认的 OpenAI/OpenRouter 通道。
  */
 import type { Credential, CredentialInfo, CredentialStore } from "@earendil-works/pi-ai";
@@ -20,11 +19,13 @@ interface CredentialRow {
 }
 
 /**
- * 把落库凭据 JSON 归一成 API Key 凭据（与 Web 端 normalizeStoredModelCredential 同一规则）：
- * api_key 原样；openrouter 存量 oauth 的 access 转 key；其它 oauth 作废。
+ * 把落库凭据 JSON 归一成 pi-ai Credential（与 Web 端读路径同一规则）：
+ * api_key 原样（key 非空才算数，env 仅保留字符串值）；oauth 原样透传给 pi-ai 派生
+ * （access 非空才算数，refresh/expires 由 pi-ai 在 modify 锁内刷新回写）。
+ * 形态不识别视为未登录。
  */
 export function normalizeStoredCredential(
-  providerId: string,
+  _providerId: string,
   raw: unknown,
 ): Credential | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
@@ -38,10 +39,10 @@ export function normalizeStoredCredential(
         : undefined;
     return { type: "api_key", key, ...(env ? { env } : {}) };
   }
-  if (record.type === "oauth" && providerId === "openrouter") {
-    const key = typeof record.access === "string" ? record.access.trim() : "";
-    if (!key) return undefined;
-    return { type: "api_key", key };
+  if (record.type === "oauth") {
+    const access = typeof record.access === "string" ? record.access.trim() : "";
+    if (!access) return undefined;
+    return raw as Credential;
   }
   return undefined;
 }
@@ -82,7 +83,7 @@ export class SupabaseCredentialStore implements CredentialStore {
       if (!enc) return undefined;
       return parseStoredCredential(providerId, await decryptSecret(this.env, enc));
     } catch {
-      // 缺表 / 未配置 Supabase / 解密失败：视为未配置，交给上层用平台默认或报「未配置」
+      // 缺表 / 未配置 Supabase / 解密失败：视为未登录，交给上层用平台默认或报「未登录」
       return undefined;
     }
   }
@@ -94,16 +95,10 @@ export class SupabaseCredentialStore implements CredentialStore {
         `${this.path()}&select=provider,credential_type`,
       );
       return rows
-        .filter(
-          (row) =>
-            typeof row.provider === "string" &&
-            row.provider.length > 0 &&
-            (row.credential_type === "api_key" ||
-              (row.credential_type === "oauth" && row.provider === "openrouter")),
-        )
+        .filter((row) => typeof row.provider === "string" && row.provider.length > 0)
         .map((row) => ({
           providerId: row.provider as string,
-          type: "api_key" as const,
+          type: row.credential_type === "oauth" ? ("oauth" as const) : ("api_key" as const),
         }));
     } catch {
       return [];

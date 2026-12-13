@@ -5,6 +5,7 @@ import { api } from "@/lib/client-api";
 import {
   sortCatalogProviders,
   type ModelCatalog,
+  type ModelLoginSessionSnapshot,
   type ModelProviderCatalogEntry,
 } from "@/lib/model-auth";
 import { cn } from "@/lib/utils";
@@ -17,10 +18,18 @@ import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
 import { Textarea } from "@/components/ui/textarea";
 
+function isOAuthCredential(entry: ModelProviderCatalogEntry): boolean {
+  return Boolean(
+    entry.credential &&
+      !entry.credential.platform &&
+      (entry.credential.type === "oauth" || entry.credential.source === "oauth"),
+  );
+}
+
 function credentialLabel(entry: ModelProviderCatalogEntry): string | null {
   if (entry.credential) {
     if (entry.credential.platform) return "平台已配置";
-    if (entry.credential.source === "oauth") return "已登录 · OAuth";
+    if (isOAuthCredential(entry)) return "已登录 · OAuth";
     return "已配置 · API Key";
   }
   // 平台默认通道（openai/openrouter）即使没有个人配置，服务端环境变量有密钥时也可直接选用模型
@@ -30,6 +39,13 @@ function credentialLabel(entry: ModelProviderCatalogEntry): string | null {
 /** 是否为用户个人配置（平台通道/平台环境变量不算，删除按钮也不对平台密钥生效）。 */
 function isUserCredential(entry: ModelProviderCatalogEntry): boolean {
   return Boolean(entry.credential && !entry.credential.platform);
+}
+
+function expiresText(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime()) || date.getTime() < Date.now()) return "已过期，建议重新登录";
+  return `凭据有效期至 ${date.toLocaleDateString("zh-CN")}`;
 }
 
 /** 高级环境变量 JSON 解析：空 = undefined；非法或非字符串值抛错给用户看。 */
@@ -55,10 +71,10 @@ function parseEnvJson(text: string): Record<string, string> | undefined {
 
 /**
  * 模型管理：pi-ai 全部内置 Provider（左列表）与凭据配置（右）。
- * 每个 Provider 分别粘贴 API Key / Token 即可（加密保存到工作区，Agent 每轮注入）；
- * 不再提供官方网页登录（OAuth 派生在打包环境不可靠，见 lib/model-auth.ts）。
+ * 登录方式：粘贴 API Key / Token（加密保存到工作区，Agent 每轮注入），或支持 OAuth 的 Provider
+ * 走官方网页登录（设备码 / 浏览器跳转，由 pi-ai 登录流驱动，两端静态注册流程）。
  * 已配置的 Provider（OAuth 登录 / 个人 API Key / 平台通道）只展示状态卡，不展示 API Key 设置、也
- * 不提供个人 API Key 入口；表单只出现在未配置的 Provider 上。OAuth 状态右上角按钮为「退出登录」，
+ * 不提供个人 API Key 入口；登录表单只出现在未配置的 Provider 上。OAuth 状态右上角按钮为「退出登录」，
  * 个人密钥需更换时先在右上角删除凭据。此面板不展示支持的模型列表（在 Agent 设置里选）。
  */
 export function ModelLoginPanel() {
@@ -76,6 +92,14 @@ export function ModelLoginPanel() {
   const [savingKey, setSavingKey] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
+
+  const [session, setSession] = useState<ModelLoginSessionSnapshot | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [answering, setAnswering] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [promptText, setPromptText] = useState("");
+  const [copied, setCopied] = useState(false);
+
   const refreshCatalog = useCallback(async () => {
     const next = await api.modelAuth.catalog();
     setCatalog(next);
@@ -125,8 +149,52 @@ export function ModelLoginPanel() {
     setNotice(text);
   }, []);
 
-  function pickProvider(id: string) {
+  // OAuth 会话轮询（设备码等待、浏览器登录回调中…）
+  const sessionId = session?.sessionId ?? null;
+  const sessionStatus = session?.status ?? null;
+  useEffect(() => {
+    if (!sessionId || sessionStatus !== "running") return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      void (async () => {
+        try {
+          const next = await api.modelAuth.oauthStatus(sessionId);
+          if (cancelled) return;
+          setSession(next);
+          if (next.status === "done") {
+            showNotice("网页登录成功，凭据已保存。可在「Agent 设置」选择该 Provider 的模型。", "success");
+            void refreshCatalog().catch(() => undefined);
+          } else if (next.status === "error") {
+            showNotice(next.error ?? "登录失败", "error");
+          }
+        } catch {
+          // 轮询失败先忽略，下一拍再试（会话本身在服务端进程内）
+        }
+      })();
+    }, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [sessionId, sessionStatus, refreshCatalog, showNotice]);
+
+  // 每次出现新问题时清空输入框
+  const promptId = session?.prompt?.id ?? null;
+  useEffect(() => {
+    setPromptText("");
+    setCopied(false);
+  }, [promptId]);
+
+  async function pickProvider(id: string) {
     if (id === selectedId) return;
+    if (session?.status === "running") {
+      try {
+        await api.modelAuth.oauthCancel(session.sessionId);
+      } catch {
+        // 已结束的会话忽略
+      }
+      setSession(null);
+    }
     setSelectedId(id);
     setApiKeyInput("");
     setEnvJson("");
@@ -162,7 +230,7 @@ export function ModelLoginPanel() {
 
   async function logout() {
     if (!selected || loggingOut) return;
-    const wasOAuth = selected.credential?.source === "oauth";
+    const wasOAuth = isOAuthCredential(selected);
     setLoggingOut(true);
     try {
       await api.modelAuth.logout(selected.id);
@@ -176,15 +244,74 @@ export function ModelLoginPanel() {
     }
   }
 
+  async function startOAuth() {
+    if (!selected || starting) return;
+    setStarting(true);
+    try {
+      const next = await api.modelAuth.oauthStart(selected.id);
+      setSession(next);
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : "启动网页登录失败", "error");
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  async function answerPrompt(value: string) {
+    if (!session?.prompt || answering) return;
+    setAnswering(true);
+    try {
+      const next = await api.modelAuth.oauthAnswer(session.sessionId, session.prompt.id, value);
+      setSession(next);
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : "提交失败", "error");
+    } finally {
+      setAnswering(false);
+    }
+  }
+
+  async function cancelSession() {
+    if (!session || cancelling) return;
+    setCancelling(true);
+    try {
+      const next = await api.modelAuth.oauthCancel(session.sessionId);
+      setSession(next);
+    } catch {
+      setSession(null);
+    } finally {
+      setCancelling(false);
+    }
+  }
+
+  async function copyText(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+    } catch {
+      // 非安全上下文或浏览器拒绝时静默失败，用户可手动复制
+    }
+  }
+
   if (loading) return <PanelLoading />;
+
+  const sessionForSelected =
+    session && selected && session.providerId === selected.id ? session : null;
+  const deviceEvent = sessionForSelected?.events.findLast((e) => e.type === "device_code");
+  const authUrlEvent = sessionForSelected?.events.findLast((e) => e.type === "auth_url");
+  const progressEvents = (sessionForSelected?.events ?? []).filter(
+    (e) => e.type === "progress" || e.type === "info",
+  );
+  const prompt = sessionForSelected?.prompt ?? null;
 
   return (
     <div className="flex h-full flex-col gap-4">
       <p className="text-xs leading-relaxed text-slate-500">
-        支持 pi-ai 内置 Provider 的全部模型；未配置的 Provider
+        支持 pi-ai 内置 Provider 的全部模型；未配置的 Provider 可
         <strong className="font-medium text-slate-700"> 粘贴官方 API Key / Token </strong>
-        保存即可（加密存入当前工作区，不需要网页登录）。已配置的 Provider 不再展示填写入口，也不再提供个人 API Key 入口。
-        配置后在「Agent 设置」里即可选择对应模型。
+        保存（加密存入当前工作区）；支持 OAuth 的 Provider 也可走
+        <strong className="font-medium text-slate-700"> 官方网页登录</strong>
+        （设备码 / 浏览器跳转）。已配置的 Provider 不再展示填写入口，也不再提供个人 API Key 入口；
+        已 OAuth 登录的用右上角「退出登录」，个人密钥更换时先删除凭据。配置后在「Agent 设置」里即可选择对应模型。
       </p>
 
       {catalog && !catalog.credentialsReady && !migrationBannerDismissed && (
@@ -217,7 +344,7 @@ export function ModelLoginPanel() {
                 <button
                   key={entry.id}
                   type="button"
-                  onClick={() => pickProvider(entry.id)}
+                  onClick={() => void pickProvider(entry.id)}
                   aria-current={active ? "true" : undefined}
                   className={cn(
                     "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left outline-none transition",
@@ -278,7 +405,7 @@ export function ModelLoginPanel() {
                     disabled={loggingOut}
                   >
                     {loggingOut ? <Spinner className="size-3.5" /> : null}
-                    {selected.credential?.source === "oauth" ? "退出登录" : "删除凭据"}
+                    {isOAuthCredential(selected) ? "退出登录" : "删除凭据"}
                   </Button>
                 )}
               </div>
@@ -332,12 +459,15 @@ export function ModelLoginPanel() {
                     {savingKey ? "保存中…" : "保存 API Key"}
                   </Button>
                 </div>
-              ) : selected.credential?.source === "oauth" ? (
+              ) : isOAuthCredential(selected) ? (
                 <div className="space-y-1 rounded-xl border border-slate-200 bg-white p-4">
                   <p className="text-xs font-semibold text-ink-900">已通过 OAuth 登录</p>
                   <p className="text-xs leading-relaxed text-slate-500">
                     该 Provider 已登录，无需再填写 API Key / Token，模型可直接在「Agent 设置」中选用。
                     如需退出登录，点击右上角「退出登录」。
+                    {expiresText(selected.credential?.expiresAt)
+                      ? ` ${expiresText(selected.credential?.expiresAt)}`
+                      : ""}
                   </p>
                 </div>
               ) : selected.apiKey && selected.credential ? (
@@ -355,12 +485,177 @@ export function ModelLoginPanel() {
                         }（加密存入当前工作区），可直接在「Agent 设置」选用该 Provider 的模型。如需更换，点击右上角「删除凭据」后重新填写。`}
                   </p>
                 </div>
-              ) : (
+              ) : selected.oauth ? null : (
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
                   <p className="text-xs leading-relaxed text-slate-500">
-                    该 Provider 没有 API Key 接入方式（只有订阅账号网页登录）。本产品只支持 API Key / Token，
-                    请改用其它 Provider 的模型。
+                    该 Provider 暂无可用的登录方式，请改用其它 Provider 的模型。
                   </p>
+                </div>
+              )}
+
+              {/* 官方网页登录：仅未配置且 Provider 支持 OAuth 时展示；已配置只看状态卡。 */}
+              {selected.oauth && !selected.credential && (
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs font-semibold text-ink-900">官方网页登录</p>
+                  <p className="text-xs leading-relaxed text-slate-500">
+                    {selected.oauth.name}
+                    {selected.oauth.isSubscription ? "（订阅账号登录）" : ""}：
+                    {selected.oauth.flow === "device_code"
+                      ? "将显示设备码，打开官方验证页输入即可。"
+                      : selected.oauth.flow === "device_or_browser"
+                        ? "可选择设备码或浏览器跳转，两种都支持。"
+                        : "打开官方登录页完成登录；若浏览器没有自动返回本页，请把跳转后的地址或验证码粘贴到下方。"}
+                  </p>
+
+                  {!sessionForSelected && (
+                    <Button size="sm" onClick={() => void startOAuth()} disabled={starting}>
+                      {starting && <Spinner className="size-3.5" />}
+                      {starting ? "启动中…" : (selected.oauth.loginLabel ?? "使用官方账号登录")}
+                    </Button>
+                  )}
+
+                  {sessionForSelected && (
+                    <div className="space-y-3">
+                      {deviceEvent?.type === "device_code" && (
+                        <div className="space-y-2 rounded-lg border border-brand-200 bg-brand-50/60 p-3">
+                          <p className="text-xs font-medium text-brand-700">
+                            打开官方验证页，输入设备码：
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xl font-semibold tracking-widest text-ink-900">
+                              {deviceEvent.userCode}
+                            </span>
+                            <Button variant="outline" size="sm" onClick={() => void copyText(deviceEvent.userCode)}>
+                              {copied ? "已复制" : "复制"}
+                            </Button>
+                            <a
+                              href={deviceEvent.verificationUri}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex h-8 items-center rounded-lg bg-brand-600 px-3 text-sm font-medium text-white transition hover:bg-brand-700"
+                            >
+                              打开官方验证页
+                            </a>
+                          </div>
+                          {deviceEvent.expiresInSeconds ? (
+                            <p className="text-[11px] text-slate-500">
+                              约 {Math.round(deviceEvent.expiresInSeconds / 60)} 分钟内有效，验证后本页会自动完成登录。
+                            </p>
+                          ) : null}
+                        </div>
+                      )}
+
+                      {authUrlEvent?.type === "auth_url" && (
+                        <div className="space-y-1.5">
+                          <a
+                            href={authUrlEvent.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex h-8 items-center rounded-lg bg-brand-600 px-3 text-sm font-medium text-white transition hover:bg-brand-700"
+                          >
+                            打开官方登录页
+                          </a>
+                          {authUrlEvent.instructions && (
+                            <p className="text-[11px] leading-relaxed text-slate-500">
+                              {authUrlEvent.instructions}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {progressEvents.map((event, index) => (
+                        <p key={index} className="text-[11px] text-slate-500">
+                          {event.message}
+                        </p>
+                      ))}
+
+                      {prompt && prompt.type === "select" && (
+                        <div className="space-y-2">
+                          <p className="text-xs font-medium text-slate-700">{prompt.message}</p>
+                          <div className="flex flex-wrap gap-2">
+                            {(prompt.options ?? []).map((option) => (
+                              <Button
+                                key={option.id}
+                                variant="outline"
+                                size="sm"
+                                disabled={answering}
+                                onClick={() => void answerPrompt(option.id)}
+                              >
+                                {answering && <Spinner className="size-3.5" />}
+                                {option.label}
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {prompt && (prompt.type === "text" || prompt.type === "secret" || prompt.type === "manual_code") && (
+                        <div className="space-y-2">
+                          <Field label={prompt.message} htmlFor="model-auth-prompt">
+                            <Input
+                              id="model-auth-prompt"
+                              type={prompt.type === "secret" ? "password" : "text"}
+                              autoComplete="off"
+                              value={promptText}
+                              onChange={(e) => setPromptText(e.target.value)}
+                              placeholder={
+                                prompt.placeholder ??
+                                (prompt.type === "manual_code" ? "粘贴回调地址或验证码" : undefined)
+                              }
+                            />
+                          </Field>
+                          <Button
+                            size="sm"
+                            disabled={answering || (prompt.type === "manual_code" && !promptText.trim())}
+                            onClick={() => void answerPrompt(promptText)}
+                          >
+                            {answering && <Spinner className="size-3.5" />}
+                            {answering ? "提交中…" : prompt.type === "manual_code" ? "提交验证码" : "提交"}
+                          </Button>
+                        </div>
+                      )}
+
+                      {sessionForSelected.status === "running" && (
+                        <div className="flex items-center gap-3">
+                          <span className="flex items-center gap-2 text-xs text-slate-500">
+                            <Spinner />
+                            等待官方登录完成…
+                          </span>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={cancelling}
+                            onClick={() => void cancelSession()}
+                          >
+                            {cancelling ? <Spinner className="size-3.5" /> : null}
+                            取消登录
+                          </Button>
+                        </div>
+                      )}
+
+                      {sessionForSelected.status === "done" && (
+                        <Notice tone="success">登录成功，凭据已保存。</Notice>
+                      )}
+                      {sessionForSelected.status === "error" && (
+                        <div className="space-y-2">
+                          <Notice tone="error">{sessionForSelected.error ?? "登录失败，可重试"}</Notice>
+                          <Button size="sm" onClick={() => void startOAuth()} disabled={starting}>
+                            {starting && <Spinner className="size-3.5" />}
+                            重新登录
+                          </Button>
+                        </div>
+                      )}
+                      {sessionForSelected.status === "cancelled" && (
+                        <div className="flex items-center gap-3">
+                          <span className="text-xs text-slate-500">登录已取消。</span>
+                          <Button variant="outline" size="sm" onClick={() => void startOAuth()} disabled={starting}>
+                            {starting && <Spinner className="size-3.5" />}
+                            重新登录
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -376,16 +671,16 @@ export function ModelLoginPanel() {
       <ConfirmDialog
         open={confirmLogout}
         title={
-          selected?.credential?.source === "oauth"
-            ? `退出 ${selected?.name ?? ""} 的 OAuth 登录？`
+          selected && isOAuthCredential(selected)
+            ? `退出 ${selected.name} 的 OAuth 登录？`
             : `删除 ${selected?.name ?? ""} 的凭据？`
         }
         description={
-          selected?.credential?.source === "oauth"
+          selected && isOAuthCredential(selected)
             ? "退出后该 Provider 将恢复未登录状态（除非平台环境变量另有密钥），其模型将无法选用，需要时可重新登录。"
             : "删除后该 Provider 的模型将无法使用（除非平台环境变量另有密钥），需要时可重新粘贴 API Key 保存。"
         }
-        confirmText={selected?.credential?.source === "oauth" ? "退出登录" : "删除凭据"}
+        confirmText={selected && isOAuthCredential(selected) ? "退出登录" : "删除凭据"}
         destructive
         submitting={loggingOut}
         onCancel={() => setConfirmLogout(false)}

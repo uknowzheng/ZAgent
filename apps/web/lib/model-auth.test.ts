@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  OAUTH_FLOW_LABELS,
   catalogModelOptions,
   modelRefValue,
-  normalizeStoredModelCredential,
+  oauthFlowForProvider,
   parseModelRef,
   sortCatalogProviders,
   type ModelCatalog,
@@ -33,40 +34,18 @@ describe("modelRefValue / parseModelRef", () => {
   });
 });
 
-describe("normalizeStoredModelCredential", () => {
-  it("passes api_key credentials through (with env)", () => {
-    expect(
-      normalizeStoredModelCredential("deepseek", {
-        type: "api_key",
-        key: "sk-deep",
-        env: { BASE_URL: "https://x" },
-      }),
-    ).toEqual({ type: "api_key", key: "sk-deep", env: { BASE_URL: "https://x" } });
-    expect(normalizeStoredModelCredential("deepseek", { type: "api_key", key: "  " })).toBeUndefined();
-  });
-
-  it("converts a legacy OpenRouter OAuth credential (access = permanent API key) to api_key", () => {
-    expect(
-      normalizeStoredModelCredential("openrouter", {
-        type: "oauth",
-        access: "sk-or-v1-abc",
-        refresh: "",
-        expires: Number.MAX_SAFE_INTEGER,
-      }),
-    ).toEqual({ type: "api_key", key: "sk-or-v1-abc" });
-  });
-
-  it("drops other providers' legacy OAuth credentials instead of deriving from them", () => {
-    expect(
-      normalizeStoredModelCredential("anthropic", {
-        type: "oauth",
-        access: "sk-ant-oat01-...",
-        refresh: "r",
-        expires: 123,
-      }),
-    ).toBeUndefined();
-    expect(normalizeStoredModelCredential("openai", null)).toBeUndefined();
-    expect(normalizeStoredModelCredential("openai", "junk")).toBeUndefined();
+describe("oauthFlowForProvider", () => {
+  it("classifies known OAuth providers by flow", () => {
+    expect(oauthFlowForProvider("github-copilot")).toBe("device_code");
+    expect(oauthFlowForProvider("kimi-coding")).toBe("device_code");
+    expect(oauthFlowForProvider("meta")).toBe("device_code");
+    expect(oauthFlowForProvider("xai")).toBe("device_code");
+    expect(oauthFlowForProvider("anthropic")).toBe("browser_manual");
+    expect(oauthFlowForProvider("openai")).toBe("browser_manual");
+    expect(oauthFlowForProvider("openrouter")).toBe("browser_manual");
+    expect(oauthFlowForProvider("openai-codex")).toBe("device_or_browser");
+    expect(oauthFlowForProvider("deepseek")).toBeUndefined();
+    expect(OAUTH_FLOW_LABELS.device_code).toContain("设备码");
   });
 });
 
@@ -77,6 +56,7 @@ function entry(partial: Partial<ModelProviderCatalogEntry>): ModelProviderCatalo
     models: ["deepseek-chat"],
     modelCount: 1,
     apiKey: { name: "DeepSeek API key", envVars: ["DEEPSEEK_API_KEY"] },
+    oauth: null,
     credential: null,
     ...partial,
   };
@@ -130,6 +110,29 @@ describe("catalogModelOptions / sortCatalogProviders", () => {
     expect(options).toHaveLength(1);
     expect(options[0]?.description).toContain("已登录（OAuth）");
     expect(options[0]?.description).not.toContain("API Key");
+  });
+
+  it("labels type=oauth credentials as 已登录（OAuth）", () => {
+    const catalog: ModelCatalog = {
+      credentialsReady: true,
+      providers: [
+        entry({
+          id: "anthropic",
+          name: "Anthropic",
+          models: ["claude-sonnet-4-5"],
+          modelCount: 1,
+          credential: {
+            type: "oauth",
+            updatedAt: "2026-01-01T00:00:00Z",
+            expiresAt: "2027-01-01T00:00:00Z",
+            source: "oauth",
+          },
+        }),
+      ],
+    };
+    const options = catalogModelOptions(catalog);
+    expect(options).toHaveLength(1);
+    expect(options[0]?.description).toContain("已登录（OAuth）");
   });
 
   it("labels platform-env credentials as 平台环境变量", () => {

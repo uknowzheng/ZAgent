@@ -10,7 +10,7 @@ import type {
   TranscriptItem,
   Workspace,
 } from "@zagent/shared/types";
-import type { ModelCatalog } from "@/lib/model-auth";
+import type { ModelCatalog, ModelLoginSessionSnapshot } from "@/lib/model-auth";
 
 export class ApiError extends Error {
   readonly code: string;
@@ -91,6 +91,25 @@ export const api = {
       request<{ ok: true }>("/api/model-auth/logout", {
         method: "POST",
         body: JSON.stringify({ provider }),
+      }),
+    oauthStart: (provider: string) =>
+      request<ModelLoginSessionSnapshot>("/api/model-auth/oauth/start", {
+        method: "POST",
+        body: JSON.stringify({ provider }),
+      }),
+    oauthStatus: (sessionId: string) =>
+      request<ModelLoginSessionSnapshot>(
+        `/api/model-auth/oauth/status?sessionId=${encodeURIComponent(sessionId)}`,
+      ),
+    oauthAnswer: (sessionId: string, promptId: string, value: string) =>
+      request<ModelLoginSessionSnapshot>("/api/model-auth/oauth/answer", {
+        method: "POST",
+        body: JSON.stringify({ sessionId, promptId, value }),
+      }),
+    oauthCancel: (sessionId: string) =>
+      request<ModelLoginSessionSnapshot>("/api/model-auth/oauth/cancel", {
+        method: "POST",
+        body: JSON.stringify({ sessionId }),
       }),
   },
 
