@@ -258,13 +258,13 @@ export class SupabaseModelCredentialStore implements CredentialStore {
   }
 }
 
-/** 平台默认通道的服务端环境变量（部署时配置在 Agent Worker；Web 进程同名变量存在时在此标「平台已配置」）。 */
+/** 平台预置密钥的服务端环境变量（部署在 Vercel；Web 进程存在同名变量时按已配置 API Key 合成）。 */
 const PLATFORM_ENV_KEYS: Record<string, string> = {
   openai: "OPENAI_API_KEY",
   openrouter: "OPENROUTER_API_KEY",
 };
 
-/** 组装目录：pi-ai 全部内置 Provider + 当前工作区登录状态（个人登录优先，其次平台通道）。 */
+/** 组装目录：pi-ai 全部内置 Provider + 当前工作区登录状态（个人凭据优先，其次平台预置密钥）。 */
 export async function buildModelCatalog(workspaceId: string): Promise<ModelCatalog> {
   const store = new SupabaseModelCredentialStore(workspaceId);
   const [statuses, credentialsReady] = await Promise.all([store.statuses(), store.ready()]);
@@ -279,7 +279,6 @@ export async function buildModelCatalog(workspaceId: string): Promise<ModelCatal
     const apiKey = provider.auth.apiKey;
     const oauth = provider.auth.oauth;
     const platformEnvName = PLATFORM_ENV_KEYS[provider.id];
-    const platformDefault = platformEnvName !== undefined;
     let credential = statuses.get(provider.id) ?? null;
     if (!credential && platformEnvName) {
       const platformKey = process.env[platformEnvName]?.trim();
@@ -310,7 +309,6 @@ export async function buildModelCatalog(workspaceId: string): Promise<ModelCatal
           }
         : null,
       note: providerNote(provider.id),
-      platformDefault,
       credential,
     });
   }

@@ -52,8 +52,6 @@ export interface ModelProviderCatalogEntry {
   oauth: ModelProviderOauthInfo | null;
   /** 特殊 Provider 的接入说明（如 Bedrock / Vertex 需要额外环境变量）。 */
   note?: string;
-  /** 平台默认通道（openai / openrouter）：Agent Worker 服务端环境变量有密钥时无需个人配置即可选用其模型。 */
-  platformDefault?: boolean;
   credential: ModelCredentialStatus | null;
 }
 
@@ -179,7 +177,7 @@ export function sortCatalogProviders(
   });
 }
 
-/** Agent 模型下拉的选项：已配置 Provider 的全部模型（规范引用）+ 平台默认的 openai/openrouter。 */
+/** Agent 模型下拉的选项：已配置 Provider 的全部模型（规范引用）。配置只有 OAuth / API Key 两种。 */
 export interface CatalogModelOption {
   value: string;
   label: string;
@@ -190,16 +188,11 @@ export interface CatalogModelOption {
 export function catalogModelOptions(catalog: ModelCatalog): CatalogModelOption[] {
   const options: CatalogModelOption[] = [];
   for (const provider of catalog.providers) {
-    const platformDefault =
-      provider.platformDefault ?? (provider.id === "openai" || provider.id === "openrouter");
-    if (!provider.credential && !platformDefault) continue;
-    const suffix = provider.credential
-      ? provider.credential.platform
-        ? "平台环境变量"
-        : provider.credential.source === "oauth" || provider.credential.type === "oauth"
-          ? "已登录（OAuth）"
-          : "已配置（API Key）"
-      : "平台默认通道";
+    if (!provider.credential) continue;
+    const suffix =
+      provider.credential.source === "oauth" || provider.credential.type === "oauth"
+        ? "已登录（OAuth）"
+        : "已配置（API Key）";
     for (const modelId of provider.models) {
       options.push({
         value: modelRefValue(provider.id, modelId),

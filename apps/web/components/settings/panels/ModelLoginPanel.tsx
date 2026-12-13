@@ -27,16 +27,12 @@ function isOAuthCredential(entry: ModelProviderCatalogEntry): boolean {
 }
 
 function credentialLabel(entry: ModelProviderCatalogEntry): string | null {
-  if (entry.credential) {
-    if (entry.credential.platform) return "平台已配置";
-    if (isOAuthCredential(entry)) return "已登录 · OAuth";
-    return "已配置 · API Key";
-  }
-  // 平台默认通道（openai/openrouter）即使没有个人配置，服务端环境变量有密钥时也可直接选用模型
-  return entry.platformDefault ? "平台通道" : null;
+  if (!entry.credential) return null;
+  if (isOAuthCredential(entry)) return "已登录 · OAuth";
+  return "已配置 · API Key";
 }
 
-/** 是否为用户个人配置（平台通道/平台环境变量不算，删除按钮也不对平台密钥生效）。 */
+/** 是否为用户个人配置（平台预置密钥不算，删除按钮也不对它生效）。 */
 function isUserCredential(entry: ModelProviderCatalogEntry): boolean {
   return Boolean(entry.credential && !entry.credential.platform);
 }
@@ -73,9 +69,9 @@ function parseEnvJson(text: string): Record<string, string> | undefined {
  * 模型管理：pi-ai 全部内置 Provider（左列表）与凭据配置（右）。
  * 登录方式：粘贴 API Key / Token（加密保存到工作区，Agent 每轮注入），或支持 OAuth 的 Provider
  * 走官方网页登录（设备码 / 浏览器跳转，由 pi-ai 登录流驱动，两端静态注册流程）。
- * 已配置的 Provider（OAuth 登录 / 个人 API Key / 平台通道）只展示状态卡，不展示 API Key 设置、也
- * 不提供个人 API Key 入口；登录表单只出现在未配置的 Provider 上。OAuth 状态右上角按钮为「退出登录」，
- * 个人密钥需更换时先在右上角删除凭据。此面板不展示支持的模型列表（在 Agent 设置里选）。
+ * 配置只有 OAuth 与 API Key 两种状态：已配置的 Provider 只展示状态卡，不展示 API Key 设置、也
+ * 不提供个人 API Key 入口；登录表单只出现在未配置的 Provider 上。OAuth 状态卡有「退出登录」，
+ * 个人密钥需更换时先删除凭据。此面板不展示支持的模型列表（在 Agent 设置里选）。
  */
 export function ModelLoginPanel() {
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
@@ -306,17 +302,18 @@ export function ModelLoginPanel() {
   return (
     <div className="flex h-full flex-col gap-4">
       <p className="text-xs leading-relaxed text-slate-500">
-        支持 pi-ai 内置 Provider 的全部模型；未配置的 Provider 可
-        <strong className="font-medium text-slate-700"> 粘贴官方 API Key / Token </strong>
-        保存（加密存入当前工作区）；支持 OAuth 的 Provider 也可走
-        <strong className="font-medium text-slate-700"> 官方网页登录</strong>
-        （设备码 / 浏览器跳转）。已配置的 Provider 不再展示填写入口，也不再提供个人 API Key 入口；
-        已 OAuth 登录的用「退出登录」，个人密钥更换时先删除凭据。配置后在「Agent 设置」里即可选择对应模型。
+        支持 pi-ai 内置 Provider 的全部模型。配置只有两种：
+        <strong className="font-medium text-slate-700"> API Key / Token </strong>
+        或
+        <strong className="font-medium text-slate-700"> 官方网页登录（OAuth）</strong>
+        。未配置的 Provider 可粘贴 API Key 保存（加密存入当前工作区），支持 OAuth 的也可走官方网页登录
+        （设备码 / 浏览器跳转）。已配置的 Provider 只展示状态卡，不再提供个人 API Key 入口；
+        OAuth 状态卡可「退出登录」，个人密钥更换时先删除凭据。配置后在「Agent 设置」里即可选择对应模型。
       </p>
 
       {catalog && !catalog.credentialsReady && !migrationBannerDismissed && (
         <Notice tone="info" onClose={() => setMigrationBannerDismissed(true)}>
-          凭据存储还没建好，所以暂时保存不了 API Key（目录浏览和平台通道选模型不受影响）。
+          凭据存储还没建好，所以暂时保存不了 API Key（目录浏览不受影响）。
           一次性处理：打开 Supabase Dashboard → SQL Editor → New query，粘贴
           <span className="font-mono"> supabase/migrations/0002_model_credentials.sql</span>
           的全文并 Run；成功后刷新本页面即可保存。</Notice>
@@ -412,14 +409,7 @@ export function ModelLoginPanel() {
 
               {selected.note && <p className="text-xs leading-relaxed text-amber-600">{selected.note}</p>}
 
-              {selected.platformDefault && !selected.credential && (
-                <p className="text-xs leading-relaxed text-slate-500">
-                  平台默认通道：使用 Agent Worker 服务端环境变量中的密钥（OPENAI_API_KEY / OPENROUTER_API_KEY），
-                  可直接在「Agent 设置」选用该 Provider 的模型；保存个人 API Key 后将改用你的工作区凭据。
-                </p>
-              )}
-
-              {/* API Key / Token 配置：仅未配置时展示表单；已配置（OAuth 登录 / 个人 API Key / 平台通道）只展示状态卡，无个人 API Key 入口。 */}
+              {/* API Key / Token 配置：仅未配置时展示表单；已配置（OAuth / API Key）只展示状态卡。 */}
               {selected.apiKey && !selected.credential ? (
                 <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                   <p className="text-xs font-semibold text-ink-900">使用 API Key / Token</p>
@@ -480,17 +470,15 @@ export function ModelLoginPanel() {
                 </div>
               ) : selected.apiKey && selected.credential ? (
                 <div className="space-y-1 rounded-xl border border-slate-200 bg-white p-4">
-                  <p className="text-xs font-semibold text-ink-900">
-                    {selected.credential.platform ? "平台已配置" : "已配置 API Key"}
-                  </p>
+                  <p className="text-xs font-semibold text-ink-900">已配置 API Key</p>
                   <p className="text-xs leading-relaxed text-slate-500">
-                    {selected.credential.platform
-                      ? `平台环境变量 ${selected.id === "openai" ? "OPENAI_API_KEY" : "OPENROUTER_API_KEY"} 已配置${
+                    {isUserCredential(selected)
+                      ? `已保存 ${selected.name} 的 API Key${
                           selected.credential.keyHint ? `（${selected.credential.keyHint}）` : ""
-                        }，可直接在「Agent 设置」选用该 Provider 的模型。`
-                      : `已保存 ${selected.name} 的 API Key${
+                        }（加密存入当前工作区），可直接在「Agent 设置」选用该 Provider 的模型。如需更换，点击右上角「删除凭据」后重新填写。`
+                      : `已配置 API Key${
                           selected.credential.keyHint ? `（${selected.credential.keyHint}）` : ""
-                        }（加密存入当前工作区），可直接在「Agent 设置」选用该 Provider 的模型。如需更换，点击右上角「删除凭据」后重新填写。`}
+                        }，可直接在「Agent 设置」选用该 Provider 的模型。`}
                   </p>
                 </div>
               ) : selected.oauth ? null : (
@@ -685,8 +673,8 @@ export function ModelLoginPanel() {
         }
         description={
           selected && isOAuthCredential(selected)
-            ? "退出后该 Provider 将恢复未登录状态（除非平台环境变量另有密钥），其模型将无法选用，需要时可重新登录。"
-            : "删除后该 Provider 的模型将无法使用（除非平台环境变量另有密钥），需要时可重新粘贴 API Key 保存。"
+            ? "退出后该 Provider 将恢复未配置状态，其模型需要重新登录后才能选用。"
+            : "删除后该 Provider 的模型需要重新配置 API Key 后才能选用。"
         }
         confirmText={selected && isOAuthCredential(selected) ? "退出登录" : "删除凭据"}
         destructive

@@ -63,7 +63,7 @@ function entry(partial: Partial<ModelProviderCatalogEntry>): ModelProviderCatalo
 }
 
 describe("catalogModelOptions / sortCatalogProviders", () => {
-  it("only offers logged-in providers plus platform openai/openrouter defaults", () => {
+  it("only offers configured providers (OAuth or API Key)", () => {
     const catalog: ModelCatalog = {
       credentialsReady: true,
       providers: [
@@ -80,7 +80,7 @@ describe("catalogModelOptions / sortCatalogProviders", () => {
     };
     const options = catalogModelOptions(catalog);
     expect(options.map((option) => option.value)).toContain("anthropic::claude-sonnet-4-5");
-    expect(options.map((option) => option.value)).toContain("openai::gpt-4.1-mini");
+    expect(options.map((option) => option.value)).not.toContain("openai::gpt-4.1-mini");
     expect(options.map((option) => option.value)).not.toContain("deepseek::deepseek-chat");
     expect(options.find((option) => option.value.startsWith("anthropic::"))?.description).toContain(
       "API Key",
@@ -96,7 +96,6 @@ describe("catalogModelOptions / sortCatalogProviders", () => {
           name: "OpenRouter",
           models: ["openai/gpt-4.1-mini"],
           modelCount: 1,
-          platformDefault: true,
           credential: {
             type: "api_key",
             updatedAt: "2026-01-01T00:00:00Z",
@@ -135,7 +134,7 @@ describe("catalogModelOptions / sortCatalogProviders", () => {
     expect(options[0]?.description).toContain("已登录（OAuth）");
   });
 
-  it("labels platform-env credentials as 平台环境变量", () => {
+  it("labels platform-preconfigured keys as 已配置（API Key）", () => {
     const catalog: ModelCatalog = {
       credentialsReady: true,
       providers: [
@@ -144,7 +143,6 @@ describe("catalogModelOptions / sortCatalogProviders", () => {
           name: "OpenRouter",
           models: ["openai/gpt-4.1-mini"],
           modelCount: 1,
-          platformDefault: true,
           credential: {
             type: "api_key",
             updatedAt: "2026-01-01T00:00:00Z",
@@ -156,7 +154,7 @@ describe("catalogModelOptions / sortCatalogProviders", () => {
     };
     const options = catalogModelOptions(catalog);
     expect(options).toHaveLength(1);
-    expect(options[0]?.description).toContain("平台环境变量");
+    expect(options[0]?.description).toContain("已配置（API Key）");
     expect(options[0]?.value).toBe("openrouter::openai/gpt-4.1-mini");
   });
 
