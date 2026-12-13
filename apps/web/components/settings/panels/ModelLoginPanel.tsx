@@ -58,7 +58,8 @@ function parseEnvJson(text: string): Record<string, string> | undefined {
  * 每个 Provider 分别粘贴 API Key / Token 即可（加密保存到工作区，Agent 每轮注入）；
  * 不再提供官方网页登录（OAuth 派生在打包环境不可靠，见 lib/model-auth.ts）。
  * 已配置的 Provider（OAuth 登录 / 个人 API Key / 平台通道）默认只展示状态卡，不直接展示 API Key 设置；
- * 需要更换密钥或用个人 Key 覆盖平台通道时，点状态卡上的按钮展开表单。
+ * 需要更换密钥或用个人 Key 覆盖平台通道时，点状态卡上的按钮展开表单。OAuth 登录的 Provider 不使用个人
+ * API Key（无「改用 API Key」入口），右上角按钮为「退出登录」。此面板不展示支持的模型列表（在 Agent 设置里选）。
  */
 export function ModelLoginPanel() {
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
@@ -77,7 +78,6 @@ export function ModelLoginPanel() {
   const [confirmLogout, setConfirmLogout] = useState(false);
   /** 已配置 Provider 默认收起 API Key 表单；点状态卡按钮（更换 / 使用个人 API Key）才展开。切换 Provider 时重置。 */
   const [showApiKeyForm, setShowApiKeyForm] = useState(false);
-  const [modelQuery, setModelQuery] = useState("");
 
   const refreshCatalog = useCallback(async () => {
     const next = await api.modelAuth.catalog();
@@ -134,7 +134,6 @@ export function ModelLoginPanel() {
     setApiKeyInput("");
     setEnvJson("");
     setShowApiKeyForm(false);
-    setModelQuery("");
   }
 
   async function saveApiKey() {
@@ -168,24 +167,21 @@ export function ModelLoginPanel() {
 
   async function logout() {
     if (!selected || loggingOut) return;
+    const wasOAuth = selected.credential?.source === "oauth";
     setLoggingOut(true);
     try {
       await api.modelAuth.logout(selected.id);
       setConfirmLogout(false);
       await refreshCatalog();
-      showNotice(`已删除 ${selected.name} 的凭据`, "success");
+      showNotice(wasOAuth ? `已退出 ${selected.name} 的 OAuth 登录` : `已删除 ${selected.name} 的凭据`, "success");
     } catch (error) {
-      showNotice(error instanceof Error ? error.message : "删除失败", "error");
+      showNotice(error instanceof Error ? error.message : wasOAuth ? "退出登录失败" : "删除失败", "error");
     } finally {
       setLoggingOut(false);
     }
   }
 
   if (loading) return <PanelLoading />;
-
-  const filteredModels = (selected?.models ?? []).filter((model) =>
-    modelQuery.trim() ? model.toLowerCase().includes(modelQuery.trim().toLowerCase()) : true,
-  );
 
   return (
     <div className="flex h-full flex-col gap-4">
@@ -287,7 +283,7 @@ export function ModelLoginPanel() {
                     disabled={loggingOut}
                   >
                     {loggingOut ? <Spinner className="size-3.5" /> : null}
-                    删除凭据
+                    {selected.credential?.source === "oauth" ? "退出登录" : "删除凭据"}
                   </Button>
                 )}
               </div>
@@ -302,7 +298,7 @@ export function ModelLoginPanel() {
               )}
 
               {/* API Key / Token 配置：未配置时直接展示表单；已配置（OAuth 登录 / 个人 API Key / 平台通道）默认只展示状态卡，点「更换 / 使用个人 API Key」才展开表单。 */}
-              {selected.apiKey && (!selected.credential || showApiKeyForm) ? (
+              {selected.apiKey && selected.credential?.source !== "oauth" && (!selected.credential || showApiKeyForm) ? (
                 <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                   <p className="text-xs font-semibold text-ink-900">使用 API Key / Token</p>
                   <Field
@@ -362,12 +358,8 @@ export function ModelLoginPanel() {
                   <p className="text-xs font-semibold text-ink-900">已通过 OAuth 登录</p>
                   <p className="text-xs leading-relaxed text-slate-500">
                     该 Provider 已登录，无需再填写 API Key / Token，模型可直接在「Agent 设置」中选用。
+                    如需退出登录，点击右上角「退出登录」。
                   </p>
-                  {selected.apiKey && (
-                    <Button variant="outline" size="sm" className="mt-2" onClick={() => setShowApiKeyForm(true)}>
-                      改用 API Key
-                    </Button>
-                  )}
                 </div>
               ) : selected.apiKey && selected.credential ? (
                 <div className="space-y-1 rounded-xl border border-slate-200 bg-white p-4">
@@ -396,31 +388,6 @@ export function ModelLoginPanel() {
                 </div>
               )}
 
-              {/* 模型列表 */}
-              <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
-                <div className="flex items-center gap-2">
-                  <p className="text-xs font-semibold text-ink-900">
-                    支持的模型（{selected.modelCount}）
-                  </p>
-                  <Input
-                    value={modelQuery}
-                    onChange={(e) => setModelQuery(e.target.value)}
-                    placeholder="筛选模型…"
-                    aria-label="筛选模型"
-                    className="ml-auto h-8 w-44 text-xs"
-                  />
-                </div>
-                <div className="max-h-56 overflow-y-auto font-mono text-xs leading-relaxed text-slate-600">
-                  {filteredModels.map((model) => (
-                    <p key={model} className="truncate py-0.5">
-                      {model}
-                    </p>
-                  ))}
-                  {filteredModels.length === 0 && (
-                    <p className="py-3 text-center font-sans text-xs text-slate-400">没有匹配的模型</p>
-                  )}
-                </div>
-              </div>
             </div>
           ) : (
             <div className="rounded-xl border border-dashed border-slate-200 bg-white/60 px-4 py-10 text-center text-sm text-slate-400">
@@ -432,9 +399,17 @@ export function ModelLoginPanel() {
 
       <ConfirmDialog
         open={confirmLogout}
-        title={`删除 ${selected?.name ?? ""} 的凭据？`}
-        description="删除后该 Provider 的模型将无法使用（除非平台环境变量另有密钥），需要时可重新粘贴 API Key 保存。"
-        confirmText="删除凭据"
+        title={
+          selected?.credential?.source === "oauth"
+            ? `退出 ${selected?.name ?? ""} 的 OAuth 登录？`
+            : `删除 ${selected?.name ?? ""} 的凭据？`
+        }
+        description={
+          selected?.credential?.source === "oauth"
+            ? "退出后该 Provider 将恢复未登录状态（除非平台环境变量另有密钥），其模型将无法选用，需要时可重新登录。"
+            : "删除后该 Provider 的模型将无法使用（除非平台环境变量另有密钥），需要时可重新粘贴 API Key 保存。"
+        }
+        confirmText={selected?.credential?.source === "oauth" ? "退出登录" : "删除凭据"}
         destructive
         submitting={loggingOut}
         onCancel={() => setConfirmLogout(false)}
